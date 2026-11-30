@@ -6,6 +6,16 @@ use App\Http\Controllers\Api\V1\BreakSettingController;
 use App\Http\Controllers\Api\V1\CalendarEventController;
 use App\Http\Controllers\Api\V1\CalendarFeedController;
 use App\Http\Controllers\Api\V1\CalendarReminderController;
+use App\Http\Controllers\Api\V1\CourseAssignmentController;
+use App\Http\Controllers\Api\V1\CourseController;
+use App\Http\Controllers\Api\V1\CourseEnrollmentController;
+use App\Http\Controllers\Api\V1\CourseLessonController;
+use App\Http\Controllers\Api\V1\CourseMediaController;
+use App\Http\Controllers\Api\V1\CourseReportController;
+use App\Http\Controllers\Api\V1\CourseVideoUploadController;
+use App\Http\Controllers\Api\V1\LessonProgressController;
+use App\Http\Controllers\Api\V1\MyCourseController;
+use App\Http\Controllers\Api\V1\QuizAttemptController;
 use App\Http\Controllers\Api\V1\TicketCatalogController;
 use App\Http\Controllers\Api\V1\TicketController;
 use App\Http\Controllers\Api\V1\WorkbookController;
@@ -292,7 +302,90 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     Route::post('calendar/reminders/{id}/snooze', [CalendarReminderController::class, 'snooze'])->whereNumber('id')->name('api.v1.calendar.reminders.snooze');
     Route::post('calendar/reminders/{id}/done', [CalendarReminderController::class, 'done'])->whereNumber('id')->name('api.v1.calendar.reminders.done');
     Route::post('calendar/reminders/{id}/cancel', [CalendarReminderController::class, 'cancel'])->whereNumber('id')->name('api.v1.calendar.reminders.cancel');
+
+    /*
+     | Courses (manage courses). A video arrives in chunks, ScreensPizza-style:
+     | the browser makes the upload id, sends the chunks in any order (resending
+     | one replaces it), then names the upload id when it creates the lesson -
+     | that request assembles the file. There is no init and no complete route.
+     |
+     | The chunk route REPLACES `throttle:api` with `api-upload-chunk`: a big
+     | video is thousands of chunks, far past the general write limit.
+     */
+    Route::post('course-videos/uploads/{upload}/chunks/{chunkIndex}', [CourseVideoUploadController::class, 'chunk'])
+        ->whereUuid('upload')->whereNumber('chunkIndex')
+        ->withoutMiddleware('throttle:api')->middleware('throttle:api-upload-chunk')
+        ->name('api.v1.course-videos.uploads.chunks.store');
+
+    // The builder. Updates are ONE partial POST each: a course's title,
+    // description, cover, lesson order and status move (publish / archive /
+    // restore) all travel on POST courses/{id}. Routes that take a file - a
+    // cover, or a lesson that assembles a video - add `api-upload`.
+    // GET courses is also the reports overview (pizzasys lets either permission in).
+    Route::get('courses', [CourseController::class, 'index'])->name('api.v1.courses.index');
+    Route::post('courses', [CourseController::class, 'store'])->middleware('throttle:api-upload')->name('api.v1.courses.store');
+    Route::get('courses/{courseId}', [CourseController::class, 'show'])->whereNumber('courseId')->name('api.v1.courses.show');
+    Route::post('courses/{courseId}', [CourseController::class, 'update'])
+        ->whereNumber('courseId')->middleware('throttle:api-upload')->name('api.v1.courses.update');
+
+    Route::post('courses/{courseId}/lessons', [CourseLessonController::class, 'store'])
+        ->whereNumber('courseId')->middleware('throttle:api-upload')->name('api.v1.courses.lessons.store');
+    Route::post('courses/{courseId}/lessons/{lessonId}', [CourseLessonController::class, 'update'])
+        ->whereNumber('courseId')->whereNumber('lessonId')->middleware('throttle:api-upload')->name('api.v1.courses.lessons.update');
+    Route::delete('courses/{courseId}/lessons/{lessonId}', [CourseLessonController::class, 'destroy'])
+        ->whereNumber('courseId')->whereNumber('lessonId')->name('api.v1.courses.lessons.destroy');
+
+    // Assigning. The audience pickers are one read (also the reports' person
+    // search - pizzasys lets either permission in). `dry_run: true` on the
+    // assignment is the preview; without it the assignment is written.
+    Route::get('course-audience', [CourseAssignmentController::class, 'audience'])->name('api.v1.course-audience.index');
+    Route::post('courses/{courseId}/assignments', [CourseAssignmentController::class, 'store'])
+        ->whereNumber('courseId')->name('api.v1.courses.assignments.store');
+    Route::post('course-enrollments/{enrollmentId}', [CourseEnrollmentController::class, 'update'])
+        ->whereNumber('enrollmentId')->name('api.v1.course-enrollments.update');
+    Route::delete('course-enrollments/{enrollmentId}', [CourseEnrollmentController::class, 'destroy'])
+        ->whereNumber('enrollmentId')->name('api.v1.course-enrollments.destroy');
+
+    // Reports (`view course reports`, HQ only). Read from course_enrollments
+    // through its index. The export is a file under its own `api-export` limit;
+    // the literal `export` / `people` segments are declared before nothing that
+    // could swallow them (the course id is numeric).
+    Route::get('course-reports/{courseId}', [CourseReportController::class, 'show'])
+        ->whereNumber('courseId')->name('api.v1.course-reports.show');
+    Route::get('course-reports/{courseId}/people/{userId}', [CourseReportController::class, 'person'])
+        ->whereNumber('courseId')->whereNumber('userId')->name('api.v1.course-reports.people.show');
+    Route::get('course-reports/{courseId}/export', [CourseReportController::class, 'export'])
+        ->whereNumber('courseId')->middleware('throttle:api-export')->name('api.v1.course-reports.export');
+    Route::get('course-people/{userId}', [CourseReportController::class, 'personCourses'])
+        ->whereNumber('userId')->name('api.v1.course-people.show');
+
+    // The learner (any signed-in user). A course not assigned to the caller is
+    // a 404. Progress is a poll-rate route (every 30 s of playback), so it
+    // REPLACES `throttle:api` with `api-poll`.
+    Route::get('my/courses', [MyCourseController::class, 'index'])->name('api.v1.my.courses.index');
+    Route::get('my/courses/{courseId}', [MyCourseController::class, 'show'])->whereNumber('courseId')->name('api.v1.my.courses.show');
+    Route::post('my/courses/{courseId}/lessons/{lessonId}/progress', [LessonProgressController::class, 'store'])
+        ->whereNumber('courseId')->whereNumber('lessonId')
+        ->withoutMiddleware('throttle:api')->middleware('throttle:api-poll')
+        ->name('api.v1.my.courses.lessons.progress.store');
+    Route::post('my/courses/{courseId}/lessons/{lessonId}/quiz/attempts', [QuizAttemptController::class, 'store'])
+        ->whereNumber('courseId')->whereNumber('lessonId')->name('api.v1.my.courses.lessons.quiz.attempts.store');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Course video playback.
+|
+| Outside v1 and outside auth.token.store: a <video> tag cannot send the
+| bearer token. A time-limited signature made by GET my/courses/{id} protects
+| it instead (CourseVideoStreamService), signed on the path only so a proxy
+| that changes the host does not break it. Range requests answer 206.
+|--------------------------------------------------------------------------
+*/
+Route::get('media/course-videos/{videoId}', [CourseMediaController::class, 'show'])
+    ->whereNumber('videoId')
+    ->middleware(['throttle:media', 'signed:relative'])
+    ->name('api.media.course-videos.show');
 
 /*
 |--------------------------------------------------------------------------
