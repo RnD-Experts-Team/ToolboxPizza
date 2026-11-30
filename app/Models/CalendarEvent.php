@@ -25,7 +25,7 @@ class CalendarEvent extends Model
     public const SCOPES = ['custom', 'public', 'private', 'people'];
 
     protected $fillable = [
-        'type', 'title', 'description', 'category', 'priority', 'scope',
+        'type', 'title', 'description', 'category', 'calendar_type_id', 'priority', 'scope',
         'date', 'start_time', 'end_time', 'link', 'created_by', 'cancelled_at',
     ];
 
@@ -51,6 +51,18 @@ class CalendarEvent extends Model
     public function stores(): HasMany
     {
         return $this->hasMany(CalendarEventStore::class);
+    }
+
+    /** Its "Type" from the list — a deleted one too, so old events keep the name. */
+    public function calendarType(): BelongsTo
+    {
+        return $this->belongsTo(CalendarType::class)->withTrashed();
+    }
+
+    /** What the calendar shows as its type: the list's name, else an older event's free text. */
+    public function typeName(): ?string
+    {
+        return $this->calendar_type_id ? $this->calendarType?->name : $this->category;
     }
 
     /** The people it is for (scope = people). */
