@@ -28,6 +28,7 @@ use Illuminate\Validation\ValidationException;
  *   GET  /v1/calendar/people?q=                      who can be chosen for scope = people (store managers)
  *   POST /v1/calendar/events                         create a plain event or a reminder
  *   POST /v1/calendar/tasks                          create a task (its own route: pizzasys guards it)
+ *                                                    both take `calendar_type_id`, the "Type", from GET /v1/calendar/types
  *   GET  /v1/calendar/events/{id}                    details
  *   POST /v1/calendar/events/{id}/cancel             creator only (?stores= or ?users= for some only)
  *   POST /v1/calendar/tasks/{id}/{action}?stores=X   start | submit | approve | return, in store X
@@ -114,7 +115,9 @@ class CalendarEventController extends Controller
             'type'        => ['required', Rule::in(CalendarEvent::TYPES)],
             'title'       => ['required', 'string', 'max:120'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'category'    => ['nullable', 'string', 'max:40'],
+            // The "Type": one of the list (GET /v1/calendar/types), optional. Free text is no longer taken.
+            'calendar_type_id' => ['exclude_if:type,reminder', 'nullable', 'integer', Rule::exists('calendar_types', 'id')->whereNull('deleted_at')],
+            'category'    => ['prohibited'],
             'priority'    => ['nullable', Rule::in(['low', 'medium', 'high', 'urgent'])],
             'link'        => ['nullable', 'string', 'max:255'],
 
@@ -170,7 +173,7 @@ class CalendarEventController extends Controller
                 'type'        => $data['type'],
                 'title'       => $data['title'],
                 'description' => $data['description'] ?? null,
-                'category'    => $data['category'] ?? null,
+                'calendar_type_id' => $data['calendar_type_id'] ?? null,
                 'priority'    => $data['priority'] ?? 'medium',
                 'scope'       => $scope,
                 'date'        => $data['date'],
@@ -574,7 +577,7 @@ class CalendarEventController extends Controller
     /** @return array<string, mixed> */
     private function present(CalendarEvent $event): array
     {
-        $event->loadMissing(['task', 'reminder', 'stores.store:id,store_number', 'stores.assignment', 'people.user:id,name']);
+        $event->loadMissing(['task', 'reminder', 'calendarType', 'stores.store:id,store_number', 'stores.assignment', 'people.user:id,name']);
         // The creator sees everyone's part; each person only their own.
         $me = (int) auth()->id();
         $seeAll = (int) $event->created_by === $me;
@@ -584,7 +587,13 @@ class CalendarEventController extends Controller
             'type'         => $event->type,
             'title'        => $event->title,
             'description'  => $event->description,
-            'category'     => $event->category,
+            // the type's name (an older event: its free text), and the type itself
+            'category'     => $event->typeName(),
+            'calendar_type' => $event->calendar_type_id ? [
+                'id'      => (int) $event->calendar_type_id,
+                'name'    => $event->calendarType?->name,
+                'deleted' => $event->calendarType?->trashed() ?? false,
+            ] : null,
             'priority'     => $event->priority,
             'scope'        => $event->scope ?? 'custom',
             'date'         => $event->date->toDateString(),

@@ -143,7 +143,7 @@ class CalendarFeedController extends Controller
     private function storeEvents($stores, string $from, string $to): array
     {
         $rows = CalendarEventStore::query()
-            ->with(['event.task', 'event.creator:id,name', 'assignment'])
+            ->with(['event.task', 'event.creator:id,name', 'event.calendarType', 'assignment'])
             ->whereIn('store_id', $stores->keys())
             ->whereHas('event', fn ($q) => $q
                 ->whereIn('type', ['event', 'task'])
@@ -161,7 +161,7 @@ class CalendarFeedController extends Controller
             $end = $event->end_time ? $date . 'T' . substr($event->end_time, 0, 5) . ':00Z' : null;
             $isTask = $event->type === 'task';
 
-            $extra = ['category' => $event->category, 'priority' => $event->priority, 'scope' => $event->scope];
+            $extra = ['category' => $event->typeName(), 'calendar_type_id' => $event->calendar_type_id, 'priority' => $event->priority, 'scope' => $event->scope];
             if ($isTask) {
                 $a = $row->assignment;
                 $extra += [
@@ -200,7 +200,7 @@ class CalendarFeedController extends Controller
     private function myPrivate(int $userId, string $from, string $to): array
     {
         return CalendarEvent::query()
-            ->with('task')
+            ->with(['task', 'calendarType'])
             ->whereIn('type', ['event', 'task'])
             ->where('scope', 'private')
             ->where('created_by', $userId)
@@ -236,7 +236,8 @@ class CalendarFeedController extends Controller
                     'link'       => '/toolbox/calendar/' . $event->id,
                     'updated_at' => $this->utc(max($event->updated_at, $event->task?->updated_at ?? $event->updated_at)),
                     'extra'      => array_filter([
-                        'category' => $event->category,
+                        'category' => $event->typeName(),
+                        'calendar_type_id' => $event->calendar_type_id,
                         'priority' => $event->priority,
                         'scope'    => 'private',
                         'done_at'  => $this->utc($doneAt),
@@ -254,7 +255,7 @@ class CalendarFeedController extends Controller
     private function myPeople(int $me, string $from, string $to): array
     {
         $events = CalendarEvent::query()
-            ->with(['task', 'creator:id,name', 'people.user:id,name'])
+            ->with(['task', 'creator:id,name', 'calendarType', 'people.user:id,name'])
             ->whereIn('type', ['event', 'task'])
             ->where('scope', 'people')
             ->whereBetween('date', [$from, $to])
@@ -278,7 +279,7 @@ class CalendarFeedController extends Controller
                 'start'    => $start,
                 'end'      => $start && $event->end_time ? $date . 'T' . substr($event->end_time, 0, 5) . ':00Z' : null,
             ];
-            $extra = ['category' => $event->category, 'priority' => $event->priority, 'scope' => 'people'];
+            $extra = ['category' => $event->typeName(), 'calendar_type_id' => $event->calendar_type_id, 'priority' => $event->priority, 'scope' => 'people'];
 
             if ($event->type === 'event') {
                 $items[] = $base + [
