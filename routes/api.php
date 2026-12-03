@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\BreakSettingController;
 use App\Http\Controllers\Api\V1\CalendarEventController;
 use App\Http\Controllers\Api\V1\CalendarFeedController;
 use App\Http\Controllers\Api\V1\CalendarReminderController;
+use App\Http\Controllers\Api\V1\CalendarTypeController;
 use App\Http\Controllers\Api\V1\CourseAssignmentController;
 use App\Http\Controllers\Api\V1\CourseController;
 use App\Http\Controllers\Api\V1\CourseEnrollmentController;
@@ -293,7 +294,15 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
      | pizzasys rules can check every one of them (store_match_policy "all").
      */
     Route::get('calendar/feed', CalendarFeedController::class)->name('api.v1.calendar.feed');
+    Route::get('calendar/people', [CalendarEventController::class, 'people'])->name('api.v1.calendar.people');
     Route::post('calendar/events', [CalendarEventController::class, 'store'])->name('api.v1.calendar.events.store');
+    // Tasks have their own route so pizzasys can require `create calendar tasks` for them alone.
+    Route::post('calendar/tasks', [CalendarEventController::class, 'storeTask'])->name('api.v1.calendar.tasks.store');
+    // The "Type" list: everyone reads it; add / rename / delete are the super admin's (pizzasys).
+    Route::get('calendar/types', [CalendarTypeController::class, 'index'])->name('api.v1.calendar.types.index');
+    Route::post('calendar/types', [CalendarTypeController::class, 'store'])->name('api.v1.calendar.types.store');
+    Route::post('calendar/types/{id}', [CalendarTypeController::class, 'update'])->whereNumber('id')->name('api.v1.calendar.types.update');
+    Route::delete('calendar/types/{id}', [CalendarTypeController::class, 'destroy'])->whereNumber('id')->name('api.v1.calendar.types.destroy');
     Route::get('calendar/events/{id}', [CalendarEventController::class, 'show'])->whereNumber('id')->name('api.v1.calendar.events.show');
     Route::post('calendar/events/{id}/cancel', [CalendarEventController::class, 'cancel'])->whereNumber('id')->name('api.v1.calendar.events.cancel');
     Route::post('calendar/tasks/{id}/{action}', [CalendarEventController::class, 'taskAction'])
