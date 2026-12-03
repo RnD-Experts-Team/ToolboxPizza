@@ -183,8 +183,49 @@ class QuizAttemptTest extends TestCase
         $this->attempt(1, [$q => [$this->right[$q], $this->right[$q], 999999]])->assertCreated();
 
         $stored = QuizAttempt::query()->sole();
-        $this->assertSame([$this->right[$q]], $stored->answers[$q]);
+        $this->assertSame([$this->right[$q]], $stored->answerMap()[$q]);
         $this->assertSame(1, $stored->attempt_no);
+    }
+
+    public function test_answers_are_rows_one_per_option_with_the_points_on_the_first(): void
+    {
+        $course = $this->makeCourse(CourseStatus::Published);
+        $quiz = $this->addQuizLesson($course, [
+            [QuizQuestionType::Multiple, 2, [['A', true], ['B', true], ['C', false]]],
+            [QuizQuestionType::Single, 1, [['Yes', true], ['No', false]]],
+        ]);
+        $this->enroll($this->authUser, $course);
+        [$multi, $single] = $quiz->questions()->with('options')->get()->all();
+        $ids = $multi->options->pluck('id')->all();
+
+        $this->postJson("/api/v1/my/courses/{$course->id}/lessons/{$quiz->id}/quiz/attempts", [
+            'attempt_no' => 1,
+            // Two options for the first question, the second left unanswered.
+            'answers' => [$multi->id => [$ids[1], $ids[0]]],
+        ], $this->headers())->assertCreated()->assertJsonPath('data.points', [$multi->id => 2, $single->id => 0]);
+
+        $rows = \App\Models\QuizAttemptAnswer::query()->orderBy('id')->get(['question_id', 'option_id', 'points'])
+            ->map(fn ($r) => [$r->question_id, $r->option_id, $r->points])->all();
+        $this->assertSame([
+            [$multi->id, $ids[0], 2.0],      // points on the question's first row
+            [$multi->id, $ids[1], null],
+            [$single->id, null, 0.0],        // unanswered: one row, no option
+        ], $rows);
+    }
+
+    public function test_the_most_missed_question_is_a_plain_query(): void
+    {
+        $q1 = array_key_first($this->right);
+        $q2 = array_key_last($this->right);
+        $this->attempt(1, [$q1 => [$this->right[$q1]], $q2 => [$this->wrong[$q2]]]);   // q2 missed
+        $this->attempt(2, [$q1 => [$this->wrong[$q1]], $q2 => [$this->wrong[$q2]]]);   // both missed
+
+        $missed = \App\Models\QuizAttemptAnswer::query()
+            ->whereNotNull('points')->where('points', 0)
+            ->selectRaw('question_id, COUNT(*) as missed')->groupBy('question_id')
+            ->orderByDesc('missed')->pluck('missed', 'question_id')->all();
+
+        $this->assertSame([$q2 => 2, $q1 => 1], array_map('intval', $missed));
     }
 
     public function test_a_locked_quiz_cannot_be_attempted(): void

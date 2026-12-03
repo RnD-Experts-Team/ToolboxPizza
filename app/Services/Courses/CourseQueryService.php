@@ -6,6 +6,7 @@ use App\Enums\CourseEnrollmentStatus;
 use App\Enums\CourseStatus;
 use App\Models\Course;
 use App\Models\CourseAssignment;
+use App\Models\CourseAssignmentTarget;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\QuizOption;
@@ -74,7 +75,7 @@ class CourseQueryService
             'lessons' => fn ($q) => $q
                 ->with(['video', 'questions.options'])
                 ->withExists(['progress as has_progress', 'attempts as has_attempts']),
-            'assignments' => fn ($q) => $q->with('assigner')->limit(50),
+            'assignments' => fn ($q) => $q->with(['assigner', 'targets'])->limit(50),
         ]);
 
         return $this->present($course) + [
@@ -183,9 +184,10 @@ class CourseQueryService
         return [
             'id' => $assignment->id,
             'audience' => $assignment->audience->value,
-            'user_ids' => $assignment->user_ids,
-            'stores' => $assignment->stores,
-            'roles' => $assignment->roles,
+            // Same shape as before the picks moved to their own table.
+            'user_ids' => $assignment->picked(CourseAssignmentTarget::USER),
+            'stores' => $assignment->picked(CourseAssignmentTarget::STORE),
+            'roles' => $assignment->picked(CourseAssignmentTarget::ROLE),
             'due_date' => $assignment->due_date?->toDateString(),
             'created_count' => $assignment->created_count,
             'skipped_count' => $assignment->skipped_count,

@@ -76,15 +76,19 @@ class CourseAssignmentService
             $assignment = CourseAssignment::query()->create([
                 'course_id' => $course->id,
                 'audience' => $audience,
-                'user_ids' => $audience === CourseAudience::People ? array_values(array_map('intval', $data['user_ids'] ?? [])) : null,
-                'stores' => ($data['stores'] ?? []) ?: null,
-                'roles' => ($data['roles'] ?? []) ?: null,
                 'due_date' => $dueDate,
                 'created_count' => $plan['counts']['new'],
                 'skipped_count' => $plan['counts']['already'],
                 'reactivated_count' => $plan['counts']['reactivate'],
                 'assigned_by' => $by->id,
             ]);
+
+            // What was picked, as picked - one row per user / store / role.
+            $assignment->recordTargets(
+                $audience === CourseAudience::People ? array_values(array_map('intval', $data['user_ids'] ?? [])) : [],
+                $audience === CourseAudience::People ? [] : array_values($data['stores'] ?? []),
+                $audience === CourseAudience::StoreRoles ? array_values($data['roles'] ?? []) : [],
+            );
 
             $this->insertNew($course, $assignment, $plan['new'], $people, $dueDate);
             $this->reactivate($assignment, $plan['reactivate'], $people, $dueDate);

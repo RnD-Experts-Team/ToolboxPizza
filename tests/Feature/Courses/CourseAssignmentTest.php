@@ -94,7 +94,8 @@ class CourseAssignmentTest extends TestCase
             ->assertJsonPath('data.new', 2);
 
         $assignment = CourseAssignment::query()->findOrFail($response->json('data.assignment_id'));
-        $this->assertSame([$this->downtown, $this->uptown], $assignment->stores);
+        $this->assertSame([$this->downtown, $this->uptown], $assignment->picked('store'));
+        $this->assertNull($assignment->picked('user'));
         $this->assertSame(2, $assignment->created_count);
         $this->assertSame($this->trainer->id, $assignment->assigned_by);
 
@@ -105,6 +106,30 @@ class CourseAssignmentTest extends TestCase
         $this->assertSame(2, $ea->required_total, 'the optional lesson is not counted');
         $this->assertSame($assignment->id, $ea->assignment_id);
         $this->assertSame($this->uptown, CourseEnrollment::query()->where('user_id', $b->id)->value('store_code'));
+    }
+
+    public function test_the_picks_are_kept_as_one_row_each(): void
+    {
+        $this->staff(1, $this->downtown, 'shift_manager');
+        $this->staff(2, $this->uptown, 'crew');
+
+        $a = $this->assign(['audience' => 'store_roles', 'roles' => ['shift_manager', 'crew'], 'stores' => [$this->downtown, $this->uptown]])
+            ->assertCreated()->json('data.assignment_id');
+
+        $rows = \App\Models\CourseAssignmentTarget::query()->where('assignment_id', $a)->orderBy('id')->get(['kind', 'value'])
+            ->map(fn ($t) => $t->kind.':'.$t->value)->all();
+        $this->assertSame(['store:03795-00001', 'store:03795-00002', 'role:shift_manager', 'role:crew'], $rows);
+
+        // "Which assignments included Downtown?" is a plain query now.
+        $this->assertSame([$a], \App\Models\CourseAssignmentTarget::query()
+            ->where('kind', 'store')->where('value', $this->downtown)->pluck('assignment_id')->all());
+
+        // The course screen's history keeps the same shape as before.
+        $this->fakeAuthServer($this->trainer);
+        $history = $this->getJson("/api/v1/courses/{$this->course->id}", $this->headers())->json('data.assignments.0');
+        $this->assertSame(['03795-00001', '03795-00002'], $history['stores']);
+        $this->assertSame(['shift_manager', 'crew'], $history['roles']);
+        $this->assertNull($history['user_ids']);
     }
 
     public function test_store_matching_is_exact(): void
@@ -149,7 +174,7 @@ class CourseAssignmentTest extends TestCase
         $this->assertSame($this->downtown, CourseEnrollment::query()->where('user_id', $one->id)->value('store_code'));
         $this->assertNull(CourseEnrollment::query()->where('user_id', $two->id)->value('store_code'));
         $this->assertNull(CourseEnrollment::query()->where('user_id', $none->id)->value('store_code'));
-        $this->assertSame([1, 2, 3, 999999], CourseAssignment::query()->latest('id')->first()->user_ids, 'kept as picked');
+        $this->assertSame([1, 2, 3, 999999], CourseAssignment::query()->latest('id')->first()->picked('user'), 'kept as picked');
     }
 
     public function test_assigning_again_never_duplicates_or_resets_anyone(): void

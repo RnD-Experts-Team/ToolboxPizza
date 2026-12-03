@@ -118,6 +118,16 @@ class CourseReportQueryService
         return CourseEnrollment::query()
             ->join('users', 'users.id', '=', 'course_enrollments.user_id')
             ->select('course_enrollments.*', 'users.name as user_name', 'users.email as user_email')
+            // The person's cheat tally over every lesson, read through the
+            // UNIQUE(enrollment_id, lesson_id) index - one row per lesson.
+            ->selectSub(
+                DB::table('lesson_progress')->selectRaw('COALESCE(SUM(skip_attempts), 0)')->whereColumn('lesson_progress.enrollment_id', 'course_enrollments.id'),
+                'skip_attempts',
+            )
+            ->selectSub(
+                DB::table('lesson_progress')->selectRaw('COALESCE(SUM(ignored_seconds), 0)')->whereColumn('lesson_progress.enrollment_id', 'course_enrollments.id'),
+                'ignored_seconds',
+            )
             ->where('course_enrollments.course_id', $course->id)
             ->where('course_enrollments.status', '!=', CourseEnrollmentStatus::Cancelled->value)
             ->when(($filters['store'] ?? null) ?: null, fn (Builder $q, string $code) => $q->where('course_enrollments.store_code', $code))
@@ -156,6 +166,10 @@ class CourseReportQueryService
             // null until completed.
             'completed_on_time' => $e->completed_at ? $e->completed_at->toDateString() <= $e->due_date->toDateString() : null,
             'last_activity_at' => $e->last_activity_at?->toIso8601String(),
+            // Over all of the person's lessons: reports with a jump or speed-up
+            // refused, and the seconds refused. Null when not loaded (person detail).
+            'skip_attempts' => isset($e->skip_attempts) ? (int) $e->skip_attempts : null,
+            'ignored_seconds' => isset($e->ignored_seconds) ? (int) $e->ignored_seconds : null,
         ];
     }
 
@@ -175,7 +189,7 @@ class CourseReportQueryService
             ->firstOrFail();
 
         $progress = LessonProgress::query()->where('enrollment_id', $enrollment->id)->get()->keyBy('lesson_id');
-        $attempts = QuizAttempt::query()->where('enrollment_id', $enrollment->id)->orderBy('attempt_no')->get()->groupBy('lesson_id');
+        $attempts = QuizAttempt::query()->where('enrollment_id', $enrollment->id)->with('answers')->orderBy('attempt_no')->get()->groupBy('lesson_id');
 
         $lessons = CourseLesson::withTrashed()
             ->where('course_id', $course->id)
@@ -211,6 +225,8 @@ class CourseReportQueryService
                         'watched_seconds' => $p?->watched_seconds ?? 0,
                         'max_position' => $p?->max_position ?? 0,
                         'last_watched_at' => $p?->last_progress_at?->toIso8601String(),
+                        'skip_attempts' => $p?->skip_attempts ?? 0,
+                        'ignored_seconds' => $p?->ignored_seconds ?? 0,
                     ];
                 }
 
@@ -226,8 +242,8 @@ class CourseReportQueryService
                             'attempt_no' => $a->attempt_no,
                             'score' => $a->score,
                             'passed' => $a->passed,
-                            'answers' => $a->answers,
-                            'points' => $a->points,
+                            'answers' => $a->answerMap(),
+                            'points' => $a->pointsMap(),
                             'submitted_at' => $a->submitted_at?->toIso8601String(),
                         ])->values()->all(),
                     ];

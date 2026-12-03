@@ -87,7 +87,7 @@ class LessonProgressTest extends TestCase
         $this->watch(0, 30)->assertJsonPath('data.percent', 30)->assertJsonPath('data.ignored_seconds', 0);
         $this->watch(30, 60)->assertJsonPath('data.percent', 60)->assertJsonPath('data.max_position', 60);
 
-        $this->assertSame([[0, 60]], $this->row()->segments);
+        $this->assertSame(60, $this->row()->max_position);
         $this->assertSame(60, $this->row()->watched_seconds);
     }
 
@@ -113,6 +113,34 @@ class LessonProgressTest extends TestCase
         $this->report([[30, 60]], 60)->assertJsonPath('data.ignored_seconds', 30);
         // ...the genuine first half, just after, still has its 30 s of real time.
         $this->report([[0, 30]], 30)->assertJsonPath('data.ignored_seconds', 0)->assertJsonPath('data.max_position', 30);
+    }
+
+    public function test_each_refused_jump_or_speed_up_is_counted_for_the_report(): void
+    {
+        $this->report([], 0);
+        $this->watch(0, 30);                                           // clean: counts nothing
+        $this->assertSame([0, 0], [$this->row()->skip_attempts, $this->row()->ignored_seconds]);
+
+        $this->travel(30)->seconds();
+        $this->report([[70, 100]], 100);                               // a jump: 30 s refused
+        $this->assertSame([1, 30], [$this->row()->skip_attempts, $this->row()->ignored_seconds]);
+
+        $this->travel(10)->seconds();
+        $this->report([[30, 60]], 60);                                 // 30 s claimed, 40 s of real time since the last credit: allowed
+        $this->travel(5)->seconds();
+        $this->report([[60, 90]], 90)->assertJsonPath('data.ignored_seconds', 20);   // 30 claimed in 5 s: 20 refused
+        $this->assertSame([2, 50], [$this->row()->skip_attempts, $this->row()->ignored_seconds]);
+    }
+
+    public function test_rewatching_an_earlier_part_moves_nothing_and_is_not_a_skip(): void
+    {
+        $this->report([], 0);
+        $this->watch(0, 40);
+        $this->watch(0, 20);                                           // back to the start, at real time
+
+        $this->assertSame(40, $this->row()->max_position);
+        $this->assertSame(40, $this->row()->watched_seconds);
+        $this->assertSame(0, $this->row()->skip_attempts);
     }
 
     public function test_a_small_gap_within_the_tolerance_is_not_a_jump(): void
@@ -211,7 +239,7 @@ class LessonProgressTest extends TestCase
             ->assertJsonPath('data.seek_limit', null)
             ->assertJsonPath('data.ignored_seconds', 0);
 
-        $this->assertSame([], $this->row()->segments);
+        $this->assertSame(0, $this->row()->max_position);
         $this->assertSame(0, $this->row()->watched_seconds);
     }
 

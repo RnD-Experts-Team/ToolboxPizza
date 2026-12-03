@@ -23,7 +23,11 @@ use Illuminate\Support\Facades\DB;
  *  3. COMPLETION at `completion_threshold` (90%) of the video, set once and
  *     never cleared.
  *
- * Rejected seconds are never an error - the reply says how many were ignored.
+ * Because of 1 and 2, "watched" is simply the furthest point reached
+ * (max_position): no list of watched parts is kept.
+ *
+ * Rejected seconds are never an error - the reply says how many were ignored,
+ * and the row keeps the tally (skip_attempts, ignored_seconds) for the reports.
  *
  * The clock starts at the previous report. The player sends an empty report
  * ({segments: []}) when playback starts, so the first real report has a clock
@@ -79,12 +83,22 @@ class LessonProgressService
 
             [$accepted, $ignored] = $this->accept($progress, $segments, $duration);
 
-            $progress->segments = SegmentMerger::merge([...($progress->segments ?? []), ...$accepted]);
-            $progress->watched_seconds = SegmentMerger::total($progress->segments);
-            $progress->max_position = max($progress->max_position, SegmentMerger::end($accepted));
-            $progress->percent = min(100, intdiv($progress->watched_seconds * 100, $duration));
+            // Watched = the furthest point reached at real speed. A jump ahead is
+            // never credited, so everything before that point was played (small
+            // gaps up to the seek tolerance aside). Rewatching an earlier part
+            // moves nothing: only pushing the furthest point forward counts.
+            $progress->max_position = max($progress->max_position, ReportedSegments::end($accepted));
+            $progress->watched_seconds = $progress->max_position;
+            $progress->percent = min(100, intdiv($progress->max_position * 100, $duration));
             // Resume where they were, but never past what they may reach.
             $progress->last_position = min($position, $progress->max_position);
+
+            // Kept, not only refused: the report shows HQ who tried to skip or
+            // speed up, and by how much.
+            if ($ignored > 0) {
+                $progress->skip_attempts++;
+                $progress->ignored_seconds += $ignored;
+            }
 
             // The clock moves on an empty "play" report (that starts it) or when
             // something was credited. A report refused ENTIRELY (a jump, junk)
@@ -130,7 +144,7 @@ class LessonProgressService
 
         $reach = $progress->max_position + $seekTolerance;
 
-        $clean = SegmentMerger::clamp($segments, 0, $duration);
+        $clean = ReportedSegments::clamp($segments, 0, $duration);
         usort($clean, fn (array $a, array $b) => $a[0] <=> $b[0]);
 
         $accepted = [];

@@ -18,12 +18,13 @@ class LessonProgress extends Model
         'enrollment_id',
         'lesson_id',
         'user_id',
-        'segments',
         'watched_seconds',
         'max_position',
         'last_position',
         'percent',
         'last_progress_at',
+        'skip_attempts',
+        'ignored_seconds',
         'attempts_used',
         'extra_attempts',
         'best_score',
@@ -32,11 +33,12 @@ class LessonProgress extends Model
 
     /** @var array<string, mixed> */
     protected $attributes = [
-        'segments' => '[]',
         'watched_seconds' => 0,
         'max_position' => 0,
         'last_position' => 0,
         'percent' => 0,
+        'skip_attempts' => 0,
+        'ignored_seconds' => 0,
         'attempts_used' => 0,
         'extra_attempts' => 0,
     ];
@@ -47,12 +49,13 @@ class LessonProgress extends Model
     protected function casts(): array
     {
         return [
-            'segments' => 'array',
             'watched_seconds' => 'integer',
             'max_position' => 'integer',
             'last_position' => 'integer',
             'percent' => 'integer',
             'last_progress_at' => 'immutable_datetime',
+            'skip_attempts' => 'integer',
+            'ignored_seconds' => 'integer',
             'attempts_used' => 'integer',
             'extra_attempts' => 'integer',
             'best_score' => 'float',

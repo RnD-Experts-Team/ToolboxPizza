@@ -19,10 +19,8 @@ return new class extends Migration
 
             $table->string('audience', 20); // people | stores | store_roles
 
-            // What was picked, as picked. Only the one(s) the audience uses are set.
-            $table->json('user_ids')->nullable();
-            $table->json('stores')->nullable(); // store codes
-            $table->json('roles')->nullable();  // role names
+            // What was picked (people / stores / roles) lives in
+            // course_assignment_targets: one row per pick, no JSON.
 
             $table->date('due_date');
 

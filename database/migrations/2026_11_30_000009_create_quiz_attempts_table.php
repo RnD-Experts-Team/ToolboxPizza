@@ -5,8 +5,9 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Every submitted quiz attempt, with the answers and the points each question
- * earned - what the per-person report shows. Written once, never updated.
+ * Every submitted quiz attempt: its number, score and result. What was picked,
+ * and the points each question earned, are in quiz_attempt_answers. Written
+ * once, never updated.
  */
 return new class extends Migration
 {
@@ -23,8 +24,8 @@ return new class extends Migration
             $table->foreignId('user_id')->constrained('users')->restrictOnDelete();
 
             $table->unsignedTinyInteger('attempt_no');
-            $table->json('answers'); // {question_id: [option_id, ...]}
-            $table->json('points');  // {question_id: earned}
+            // The options picked and the points per question are rows in
+            // quiz_attempt_answers - no JSON.
             $table->decimal('score', 5, 2);
             $table->boolean('passed');
             $table->dateTime('submitted_at');

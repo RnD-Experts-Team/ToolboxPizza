@@ -154,14 +154,17 @@ trait BuildsCourseWorld
      */
     protected function makeAssignment(Course $course, array $userIds = [], ?string $dueDate = null): CourseAssignment
     {
-        return CourseAssignment::query()->create([
+        $assignment = CourseAssignment::query()->create([
             'course_id' => $course->id,
             'audience' => 'people',
-            'user_ids' => $userIds,
             'due_date' => $dueDate ?? now('UTC')->addDays(7)->toDateString(),
             'created_count' => count($userIds),
             'assigned_by' => $this->trainer->id,
         ]);
+
+        $assignment->recordTargets($userIds, [], []);
+
+        return $assignment;
     }
 
     protected function enroll(

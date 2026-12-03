@@ -274,7 +274,7 @@ class CourseLessonTest extends TestCase
         $progress = $this->progressFor($enrollment, $lesson);
         QuizAttempt::query()->create([
             'lesson_progress_id' => $progress->id, 'enrollment_id' => $enrollment->id, 'lesson_id' => $lessonId,
-            'user_id' => $enrollment->user_id, 'attempt_no' => 1, 'answers' => [], 'points' => [],
+            'user_id' => $enrollment->user_id, 'attempt_no' => 1,
             'score' => 0, 'passed' => false, 'submitted_at' => now(),
         ]);
 

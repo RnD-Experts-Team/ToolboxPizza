@@ -30,11 +30,12 @@ class CourseFoundationTest extends TestCase
         $this->buildCourseWorld();
     }
 
-    public function test_all_nine_tables_exist_without_the_removed_columns(): void
+    public function test_all_eleven_tables_exist_without_the_removed_columns(): void
     {
         foreach ([
             'courses', 'course_videos', 'course_lessons', 'quiz_questions', 'quiz_options',
-            'course_assignments', 'course_enrollments', 'lesson_progress', 'quiz_attempts',
+            'course_assignments', 'course_assignment_targets', 'course_enrollments', 'lesson_progress',
+            'quiz_attempts', 'quiz_attempt_answers',
         ] as $table) {
             $this->assertTrue(Schema::hasTable($table), $table);
         }
@@ -48,6 +49,32 @@ class CourseFoundationTest extends TestCase
 
         // Overdue is computed, never stored.
         $this->assertFalse(Schema::hasColumns('course_enrollments', ['is_overdue']));
+    }
+
+    public function test_no_json_columns_remain_and_their_tables_replace_them(): void
+    {
+        // Option 1: watched = the furthest point; the cheat tally is kept.
+        $this->assertFalse(Schema::hasColumn('lesson_progress', 'segments'));
+        $this->assertTrue(Schema::hasColumns('lesson_progress', ['skip_attempts', 'ignored_seconds']));
+
+        // Option 2: the picks of an assignment are rows.
+        foreach (['user_ids', 'stores', 'roles'] as $column) {
+            $this->assertFalse(Schema::hasColumn('course_assignments', $column), $column);
+        }
+        $this->assertTrue(Schema::hasColumns('course_assignment_targets', ['assignment_id', 'kind', 'value']));
+
+        // Option 3: the answers of an attempt are rows.
+        $this->assertFalse(Schema::hasColumn('quiz_attempts', 'answers'));
+        $this->assertFalse(Schema::hasColumn('quiz_attempts', 'points'));
+        $this->assertTrue(Schema::hasColumns('quiz_attempt_answers', ['attempt_id', 'question_id', 'option_id', 'points']));
+
+        // Not one json column left in any course table.
+        foreach (['courses', 'course_videos', 'course_lessons', 'quiz_questions', 'quiz_options', 'course_assignments',
+            'course_assignment_targets', 'course_enrollments', 'lesson_progress', 'quiz_attempts', 'quiz_attempt_answers'] as $table) {
+            foreach (Schema::getColumns($table) as $column) {
+                $this->assertNotSame('json', strtolower((string) $column['type_name']), "{$table}.{$column['name']}");
+            }
+        }
     }
 
     public function test_a_full_course_loads_through_its_relations_in_order(): void
@@ -133,8 +160,6 @@ class CourseFoundationTest extends TestCase
             'lesson_id' => $quiz->id,
             'user_id' => $enrollment->user_id,
             'attempt_no' => 1,
-            'answers' => [],
-            'points' => [],
             'score' => 0,
             'passed' => false,
             'submitted_at' => now('UTC'),
@@ -155,7 +180,9 @@ class CourseFoundationTest extends TestCase
 
         $this->assertSame(CourseEnrollmentStatus::NotStarted, $enrollment->fresh()->status);
         $this->assertSame(0, $enrollment->fresh()->progress_percent);
-        $this->assertSame([], $progress->segments);
+        $this->assertSame(0, $progress->max_position);
+        $this->assertSame(0, $progress->skip_attempts);
+        $this->assertSame(0, $progress->ignored_seconds);
         $this->assertSame(0, $progress->watched_seconds);
         $this->assertSame(0, $progress->attempts_used);
         $this->assertFalse($progress->isCompleted());

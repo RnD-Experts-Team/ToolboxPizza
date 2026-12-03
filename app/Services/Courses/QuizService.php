@@ -90,12 +90,13 @@ class QuizService
                 'lesson_id' => $lesson->id,
                 'user_id' => $user->id,
                 'attempt_no' => $attemptNo,
-                'answers' => $clean,
-                'points' => $points,
                 'score' => $score,
                 'passed' => $passed,
                 'submitted_at' => now(),
             ]);
+
+            // What was picked, as rows (quiz_attempt_answers) - no JSON.
+            $attempt->recordAnswers($clean, $points);
 
             $progress->attempts_used++;
             $progress->best_score = max((float) ($progress->best_score ?? 0), $score);
@@ -196,7 +197,7 @@ class QuizService
             'score' => $attempt->score,
             'passed' => $attempt->passed,
             'pass_percent' => $lesson->pass_percent,
-            'points' => $attempt->points,
+            'points' => $attempt->loadMissing('answers')->pointsMap(),
             'resent' => $resent,
             'attempts_used' => $progress->attempts_used,
             'attempts_left' => max(0, $allowed - $progress->attempts_used),

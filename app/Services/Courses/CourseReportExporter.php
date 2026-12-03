@@ -29,6 +29,7 @@ class CourseReportExporter
         'Name', 'Email', 'Store', 'Status', 'Overdue', 'Due date',
         'Progress %', 'Required done', 'Required total', 'Quiz score',
         'Started', 'Completed', 'Completed on time', 'Last activity',
+        'Skip attempts', 'Seconds refused',
     ];
 
     public function __construct(private readonly CourseReportQueryService $reports) {}
@@ -106,6 +107,8 @@ class CourseReportExporter
             $e->completed_at?->format('Y-m-d H:i') ?? '',
             $onTime,
             $e->last_activity_at?->format('Y-m-d H:i') ?? '',
+            (int) $e->skip_attempts,
+            (int) $e->ignored_seconds,
         ];
     }
 }

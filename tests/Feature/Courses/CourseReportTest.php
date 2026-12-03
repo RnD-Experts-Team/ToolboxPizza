@@ -202,7 +202,7 @@ class CourseReportTest extends TestCase
         foreach ([[1, 0.0], [2, 50.0]] as [$no, $score]) {
             QuizAttempt::query()->create([
                 'lesson_progress_id' => $qp->id, 'enrollment_id' => $enrollment->id, 'lesson_id' => $quiz->id,
-                'user_id' => $person->id, 'attempt_no' => $no, 'answers' => [], 'points' => [],
+                'user_id' => $person->id, 'attempt_no' => $no,
                 'score' => $score, 'passed' => false, 'submitted_at' => now(),
             ]);
         }
@@ -292,6 +292,43 @@ class CourseReportTest extends TestCase
         $zip->close();
         $this->assertStringNotContainsString('<f>', $sheet, 'no formula cells');
         $this->assertStringContainsString('=HYPERLINK(&quot;http://evil&quot;)', $sheet, 'written as plain text');
+    }
+
+    public function test_skip_attempts_show_per_video_per_person_and_in_the_export(): void
+    {
+        $a = $this->addVideoLesson($this->course);
+        $b = $this->addVideoLesson($this->course);
+        $cheat = $this->row(1, 'Cheater', CourseEnrollmentStatus::InProgress, now('UTC')->addDays(3)->toDateString(), $this->downtown);
+        $this->progressFor($cheat, $a, ['skip_attempts' => 2, 'ignored_seconds' => 90]);
+        $this->progressFor($cheat, $b, ['skip_attempts' => 1, 'ignored_seconds' => 15]);
+        $this->row(2, 'Honest', CourseEnrollmentStatus::InProgress, now('UTC')->addDays(3)->toDateString(), $this->downtown);
+
+        // The person detail: per video.
+        $lessons = $this->getJson("/api/v1/course-reports/{$this->course->id}/people/1", $this->headers())->json('data.lessons');
+        $this->assertSame([2, 1], array_column(array_column($lessons, 'video'), 'skip_attempts'));
+        $this->assertSame([90, 15], array_column(array_column($lessons, 'video'), 'ignored_seconds'));
+
+        // The people table: the person's totals.
+        $rows = collect($this->getJson("/api/v1/course-reports/{$this->course->id}", $this->headers())->json('data.people.data'))
+            ->keyBy(fn ($r) => $r['user']['name']);
+        $this->assertSame([3, 105], [$rows['Cheater 1']['skip_attempts'], $rows['Cheater 1']['ignored_seconds']]);
+        $this->assertSame([0, 0], [$rows['Honest 2']['skip_attempts'], $rows['Honest 2']['ignored_seconds']]);
+
+        // The export: two more columns.
+        $file = $this->get("/api/v1/course-reports/{$this->course->id}/export?sort=name", $this->headers())->baseResponse->getFile()->getPathname();
+        $reader = new Reader;
+        $reader->open($file);
+        $all = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            foreach ($sheet->getRowIterator() as $row) {
+                $all[] = $row->toArray();
+            }
+        }
+        $reader->close();
+        $heading = array_search('Name', array_column($all, 0), true);
+        $this->assertSame(['Skip attempts', 'Seconds refused'], array_slice($all[$heading], 14, 2));
+        $this->assertSame([3, 105], array_slice($all[$heading + 1], 14, 2), 'Cheater');
+        $this->assertSame([0, 0], array_slice($all[$heading + 2], 14, 2), 'Honest');
     }
 
     public function test_the_export_runs_under_the_export_limit(): void
