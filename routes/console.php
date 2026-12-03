@@ -13,6 +13,17 @@ Schedule::command('breaks:prune')->dailyAt('07:00')->withoutOverlapping()->onOne
 // them. 07:15 UTC, fifteen minutes after breaks:prune so the two never contend.
 Schedule::command('attachments:prune')->dailyAt('07:15')->withoutOverlapping()->onOneServer();
 
+// Course videos have no size limit, so abandoned chunk uploads and videos no
+// lesson uses must not pile up. 07:30 UTC, after attachments:prune. Only
+// touches things older than toolbox.courses.upload_stale_hours, so an upload
+// in progress is never removed.
+Schedule::command('courses:prune-uploads')->dailyAt('07:30')->withoutOverlapping()->onOneServer();
+
+// Course reminders to the learner: "due soon" (toolbox.courses.reminder_days_before,
+// default 2) and "overdue", each once per enrollment. 08:00 UTC, after the 07:xx
+// prunes. Rows are claimed under lock, so an overlapping run sends nothing twice.
+Schedule::command('courses:send-reminders')->dailyAt('08:00')->withoutOverlapping()->onOneServer();
+
 // Safety net for the transactional outbox: PublishOutboxEventJob is the primary
 // path, this sweeps up anything the queue lost or never published.
 Schedule::command('outbox:publish-pending')->everyFiveMinutes()->withoutOverlapping();
