@@ -12,16 +12,15 @@ class QuizAttemptController extends Controller
     public function __construct(private readonly QuizService $quizzes) {}
 
     /**
-     * 201 for a new attempt; 200 when the same attempt was sent again and the
-     * stored result is returned (`resent: true`).
+     * 201 for a new attempt; 200 when the same answers came again moments
+     * later (a double click or a retry) and that attempt is returned
+     * (`resent: true`). The server numbers attempts - none is sent.
      */
-    public function store(QuizAttemptRequest $request, int $courseId, int $lessonId): JsonResponse
+    public function store(QuizAttemptRequest $request, int $lessonId): JsonResponse
     {
         $result = $this->quizzes->submit(
             $request->user(),
-            $courseId,
             $lessonId,
-            (int) $request->validated('attempt_no'),
             (array) $request->validated('answers'),
         );
 

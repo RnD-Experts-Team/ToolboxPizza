@@ -31,7 +31,9 @@ class CourseRouteMatrixTest extends TestCase
         'POST api/v1/courses/{courseId}/lessons' => 'manage courses',
         'POST api/v1/courses/{courseId}/lessons/{lessonId}' => 'manage courses',
         'DELETE api/v1/courses/{courseId}/lessons/{lessonId}' => 'manage courses',
-        'POST api/v1/course-videos/uploads/{upload}/chunks/{chunkIndex}' => 'manage courses',
+        'POST api/v1/media/video/uploads' => 'manage courses',
+        'POST api/v1/media/video/uploads/{uploadUuid}/chunks/{chunkIndex}' => 'manage courses',
+        'DELETE api/v1/media/video/uploads/{uploadUuid}' => 'manage courses',
         'GET api/v1/course-audience' => 'manage courses | view course reports',
         'POST api/v1/courses/{courseId}/assignments' => 'manage courses',
         'POST api/v1/course-enrollments/{enrollmentId}' => 'manage courses',
@@ -40,10 +42,10 @@ class CourseRouteMatrixTest extends TestCase
         'GET api/v1/course-reports/{courseId}/people/{userId}' => 'view course reports',
         'GET api/v1/course-reports/{courseId}/export' => 'view course reports',
         'GET api/v1/course-people/{userId}' => 'view course reports',
-        'GET api/v1/my/courses' => null,
-        'GET api/v1/my/courses/{courseId}' => null,
-        'POST api/v1/my/courses/{courseId}/lessons/{lessonId}/progress' => null,
-        'POST api/v1/my/courses/{courseId}/lessons/{lessonId}/quiz/attempts' => null,
+        'GET api/v1/course-learning' => null,
+        'GET api/v1/course-learning/{courseId}' => null,
+        'POST api/v1/lessons/{lessonId}/progress' => null,
+        'POST api/v1/lessons/{lessonId}/quiz-attempts' => null,
         'GET api/media/course-videos/{videoId}' => 'signed URL',
     ];
 
@@ -55,7 +57,7 @@ class CourseRouteMatrixTest extends TestCase
         $routes = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
             $uri = $route->uri();
-            if (! preg_match('#^api/(v1/(courses|course-|my/courses)|media/course-videos)#', $uri)) {
+            if (! preg_match('#^api/(v1/(courses|course-|lessons/|media/video/)|media/course-videos)#', $uri)) {
                 continue;
             }
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
@@ -66,7 +68,7 @@ class CourseRouteMatrixTest extends TestCase
         return $routes;
     }
 
-    public function test_exactly_the_21_approved_endpoints_exist(): void
+    public function test_exactly_the_23_approved_endpoints_exist(): void
     {
         $actual = array_keys($this->courseRoutes());
         sort($actual);
@@ -74,7 +76,7 @@ class CourseRouteMatrixTest extends TestCase
         sort($expected);
 
         $this->assertSame($expected, $actual);
-        $this->assertCount(21, $actual);
+        $this->assertCount(23, $actual);
     }
 
     public function test_every_route_asks_pizzasys_except_the_signed_stream(): void
@@ -104,7 +106,7 @@ class CourseRouteMatrixTest extends TestCase
                 continue;
             }
             [$method, $uri] = explode(' ', $key, 2);
-            $url = '/'.preg_replace(['/\{upload\}/', '/\{[a-zA-Z]+\}/'], ['2f6a1c3e-9b7d-4e2a-8c1f-5d3b7a9e0c42', '1'], $uri);
+            $url = '/'.preg_replace(['/\{uploadUuid\}/', '/\{[a-zA-Z]+\}/'], ['2f6a1c3e-9b7d-4e2a-8c1f-5d3b7a9e0c42', '1'], $uri);
 
             $this->json($method, $url, [], $this->headers())->assertForbidden();
         }
@@ -120,7 +122,11 @@ class CourseRouteMatrixTest extends TestCase
         foreach (array_keys($routes) as $key) {
             $this->assertStringNotContainsString('complete', $key);
         }
-        // No upload "init" or "complete" route: the browser makes the id, lesson create assembles.
-        $this->assertSame(1, count(array_filter(array_keys($routes), fn ($k) => str_contains($k, 'course-videos/uploads'))));
+        // The upload is start / chunk / cancel: the last chunk assembles, so no "complete" route.
+        $this->assertSame(3, count(array_filter(array_keys($routes), fn ($k) => str_contains($k, 'media/video/uploads'))));
+        // Nothing is left under "my/".
+        foreach (array_keys($routes) as $key) {
+            $this->assertStringNotContainsString('/my/', $key);
+        }
     }
 }

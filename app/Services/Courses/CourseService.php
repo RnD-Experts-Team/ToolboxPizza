@@ -170,7 +170,7 @@ class CourseService
             });
         }
 
-        return $this->withAssembledVideo($by, $data, function (AssembledVideo $file) use ($course, $data) {
+        return $this->withUploadedVideo($by, $data, function (AssembledVideo $file, array $upload) use ($course, $data) {
             $course = $this->lockEditableCourse($course->id);
 
             $lesson = CourseLesson::query()->create([
@@ -179,7 +179,7 @@ class CourseService
                 'title' => $data['title'],
                 'position' => $this->nextPosition($course),
                 'is_required' => (bool) ($data['is_required'] ?? true),
-                'video_id' => $this->createVideoRow($file, $data)->id,
+                'video_id' => $this->createVideoRow($file, $upload)->id,
             ]);
 
             $this->structureChanged($course);
@@ -202,11 +202,11 @@ class CourseService
         if ($questions !== null) {
             $this->assertQuizNotAttempted($lesson);
         }
-        if (isset($data['upload_id'])) {
+        if (isset($data['upload_uuid'])) {
             $this->assertVideoNotStarted($lesson);
         }
 
-        $apply = function (?AssembledVideo $file) use ($lesson, $data, $questions) {
+        $apply = function (?AssembledVideo $file, array $upload = []) use ($lesson, $data, $questions) {
             $course = $this->lockEditableCourse($lesson->course_id);
             $lesson = CourseLesson::query()->whereKey($lesson->id)->firstOrFail();
             $requiredBefore = $lesson->is_required;
@@ -235,7 +235,7 @@ class CourseService
                 $this->assertVideoNotStarted($lesson);
                 // The old course_videos row is left for courses:prune-uploads:
                 // nothing points at it any more.
-                $lesson->video_id = $this->createVideoRow($file, $data)->id;
+                $lesson->video_id = $this->createVideoRow($file, $upload)->id;
             }
 
             $lesson->save();
@@ -248,8 +248,8 @@ class CourseService
             return $lesson;
         };
 
-        return isset($data['upload_id'])
-            ? $this->withAssembledVideo($by, $data, $apply)
+        return isset($data['upload_uuid'])
+            ? $this->withUploadedVideo($by, $data, $apply)
             : DB::transaction(fn () => $apply(null));
     }
 
@@ -394,39 +394,36 @@ class CourseService
     }
 
     /**
-     * Assembles the upload OUTSIDE the transaction (it is slow disk work), then
-     * runs $write inside one. Locked per uploader + upload id, so a double click
-     * cannot assemble the same chunks twice.
+     * Takes a COMPLETE upload (POST media/video/uploads + its chunks, already
+     * assembled and checked) and runs $write inside a transaction with it.
+     * Locked per uploader + upload uuid, so a double click cannot turn one
+     * upload into two lessons.
      *
-     *  - write succeeds → chunks deleted;
-     *  - write fails    → assembled file deleted, chunks kept for a retry.
+     *  - write succeeds → the upload record is released (the file now belongs
+     *    to its course_videos row);
+     *  - write fails    → the upload stays complete, so the admin can retry
+     *    with the same uuid without uploading again.
      *
      * @template T
      *
-     * @param  callable(AssembledVideo): T  $write
+     * @param  callable(AssembledVideo, array<string, mixed>): T  $write
      * @return T
      */
-    private function withAssembledVideo(User $by, array $data, callable $write): mixed
+    private function withUploadedVideo(User $by, array $data, callable $write): mixed
     {
-        $uploadId = strtolower((string) $data['upload_id']);
-        $lock = Cache::lock("course-upload:{$by->id}:{$uploadId}", 1800);
+        $uuid = strtolower((string) $data['upload_uuid']);
+        $lock = Cache::lock("course-upload:{$by->id}:{$uuid}", 1800);
 
         if (! $lock->get()) {
             throw CourseException::videoUploadBusy();
         }
 
         try {
-            $file = $this->uploads->assemble($by->id, $uploadId, (int) $data['total_chunks'], (int) $data['total_size']);
+            [$file, $upload] = $this->uploads->completed($by->id, $uuid);
 
-            try {
-                $result = DB::transaction(fn () => $write($file));
-            } catch (Throwable $e) {
-                $this->uploads->discardAssembled($file);
+            $result = DB::transaction(fn () => $write($file, $upload));
 
-                throw $e;
-            }
-
-            $this->uploads->discardChunks($by->id, $uploadId);
+            $this->uploads->release($by->id, $uuid);
 
             return $result;
         } finally {
@@ -434,16 +431,19 @@ class CourseService
         }
     }
 
-    private function createVideoRow(AssembledVideo $file, array $data): CourseVideo
+    /**
+     * @param  array<string, mixed>  $upload  the upload's meta: what the browser read from the file
+     */
+    private function createVideoRow(AssembledVideo $file, array $upload): CourseVideo
     {
         return CourseVideo::query()->create([
             'path' => $file->path,
-            'file_name' => $data['file_name'],
+            'file_name' => (string) $upload['file_name'],
             'mime_type' => $file->mimeType,
             'size_bytes' => $file->sizeBytes,
-            'duration_seconds' => (int) $data['duration_seconds'],
-            'width' => $data['width'] ?? null,
-            'height' => $data['height'] ?? null,
+            'duration_seconds' => (int) $upload['duration_seconds'],
+            'width' => $upload['width'] ?? null,
+            'height' => $upload['height'] ?? null,
         ]);
     }
 
@@ -469,7 +469,7 @@ class CourseService
     {
         $foreign = $lesson->isVideo()
             ? ['pass_percent', 'max_attempts', 'questions']
-            : ['upload_id', 'file_name', 'total_size', 'total_chunks', 'duration_seconds', 'width', 'height'];
+            : ['upload_uuid'];
 
         $sent = array_values(array_intersect($foreign, array_keys($data)));
         if ($sent !== []) {

@@ -51,11 +51,10 @@ class LessonProgressService
      * @param  array<int, mixed>  $segments  [[start, end], ...] in seconds of the video
      * @return array<string, mixed>
      */
-    public function record(User $user, int $courseId, int $lessonId, array $segments, float $position): array
+    public function record(User $user, int $lessonId, array $segments, float $position): array
     {
-        return DB::transaction(function () use ($user, $courseId, $lessonId, $segments, $position) {
-            $enrollment = $this->access->enrollmentFor($user, $courseId, lock: true);
-            $lesson = $this->access->lessonOf($enrollment, $lessonId);
+        return DB::transaction(function () use ($user, $lessonId, $segments, $position) {
+            [$enrollment, $lesson] = $this->access->forLearner($user, $lessonId, lock: true);
 
             if (! $lesson->isVideo() || $lesson->video === null) {
                 throw (new ModelNotFoundException)->setModel(CourseLesson::class);

@@ -133,17 +133,6 @@ class CourseException extends ToolboxException
         return new self('You have already passed this quiz.', 'QUIZ_ALREADY_PASSED', 409);
     }
 
-    /** `attempt_no` must be the next one; `expected` tells the client which. */
-    public static function quizAttemptOutOfOrder(int $expected): self
-    {
-        return new self(
-            "Expected attempt number {$expected}.",
-            'QUIZ_ATTEMPT_OUT_OF_ORDER',
-            409,
-            ['expected' => $expected],
-        );
-    }
-
     // ── Video upload ───────────────────────────────────────────────────────
 
     /**
@@ -157,6 +146,15 @@ class CourseException extends ToolboxException
             422,
             ['missing' => array_values($missing)],
         );
+    }
+
+    /**
+     * No such upload for this user: never started, cancelled, already used by
+     * a lesson, pruned - or someone else's (uploads belong to their starter).
+     */
+    public static function videoUploadNotFound(): self
+    {
+        return new self('This upload does not exist or has expired. Start the upload again.', 'VIDEO_UPLOAD_NOT_FOUND', 404);
     }
 
     /** The same upload is being turned into a lesson by another request right now (a double click). */

@@ -16,11 +16,10 @@ class LessonProgressController extends Controller
 {
     public function __construct(private readonly LessonProgressService $progress) {}
 
-    public function store(LessonProgressRequest $request, int $courseId, int $lessonId): JsonResponse
+    public function store(LessonProgressRequest $request, int $lessonId): JsonResponse
     {
         return response()->json(['data' => $this->progress->record(
             $request->user(),
-            $courseId,
             $lessonId,
             (array) $request->validated('segments'),
             (float) $request->validated('position'),

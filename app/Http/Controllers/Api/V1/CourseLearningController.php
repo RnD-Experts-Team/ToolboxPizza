@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Services\Courses\MyCourseQueryService;
+use App\Services\Courses\CourseLearningQueryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -11,9 +11,9 @@ use Illuminate\Http\Request;
  * The learner's courses. Any signed-in user; a course that is not assigned
  * to them (or cancelled, or not published) is a 404.
  */
-class MyCourseController extends Controller
+class CourseLearningController extends Controller
 {
-    public function __construct(private readonly MyCourseQueryService $reader) {}
+    public function __construct(private readonly CourseLearningQueryService $reader) {}
 
     public function index(Request $request): JsonResponse
     {

@@ -3,33 +3,40 @@
 namespace App\Services\Courses;
 
 use App\Exceptions\CourseException;
+use finfo;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
-use finfo;
 
 /**
- * Chunked video upload, the ScreensPizza way (StationMediaController), with
- * the changes the design calls for:
+ * Chunked video upload, the NotificationsPizza way
+ * (AnnouncementVideoChunkUploadService), as the manager asked:
  *
- *  - the browser makes the upload id (crypto.randomUUID()), so there is no
- *    "init" request;
- *  - chunks live under the uploader's user id, so nobody can finish someone
- *    else's upload;
- *  - "complete" is not a route: lesson creation calls assemble();
- *  - the final file goes on the PRIVATE video disk, and its type is sniffed
- *    with finfo instead of trusting what the browser said;
- *  - the chunk size adapts to the server's live PHP limits (chunkSizeBytes),
- *    so no php.ini change is needed to deploy.
+ *   POST   media/video/uploads                          start: the SERVER issues the upload uuid
+ *   POST   media/video/uploads/{uuid}/chunks/{index}    a chunk; the last one assembles the file
+ *   DELETE media/video/uploads/{uuid}                    cancel: chunks (and an unused file) deleted
  *
- * Chunks always go on the `local` disk; the assembled video on
- * config('toolbox.courses.video_disk'). Both must be local-driver disks: the
- * assembly streams through real file paths.
+ * The upload's state lives in a meta.json next to its chunks. When the last
+ * chunk arrives the file is assembled and checked, and the upload is
+ * "complete": creating a video lesson then only names the upload uuid.
+ *
+ * Kept from the courses design, on top of NotificationsPizza's:
+ *  - the file goes on the PRIVATE video disk (played through signed links);
+ *  - its type is sniffed with finfo - it must really be an MP4;
+ *  - the upload belongs to the user who started it (their id is in the path),
+ *    so nobody else can send chunks to it, use it or cancel it;
+ *  - the chunk size fits this server's PHP limits (chunkSizeBytes);
+ *  - abandoned uploads are removed by courses:prune-uploads.
+ *
+ * Chunks and meta.json go on the `local` disk; the assembled video on
+ * config('toolbox.courses.video_disk'). Both must be local-driver disks.
  */
 class CourseVideoUploadService
 {
-    /** Where chunks wait, on the local disk: {CHUNK_ROOT}/{userId}/{uploadId}/{index}.part */
+    /** {CHUNK_ROOT}/{userId}/{uuid}/meta.json and {index}.part, on the local disk */
     public const CHUNK_ROOT = 'course-videos/uploads';
 
     /** Where assembled videos go, on the video disk: {VIDEO_ROOT}/{Y}/{m}/{uuid}.mp4 */
@@ -38,8 +45,8 @@ class CourseVideoUploadService
     /** MP4 only, by decision. Checked against the sniffed type. */
     public const ALLOWED_MIME = 'video/mp4';
 
-    /** Highest chunk index accepted - 100 000 chunks of 256 KB is ~24 GB. */
-    public const MAX_CHUNK_INDEX = 99_999;
+    /** Most chunks one upload may have - 100 000 chunks of 256 KB is ~24 GB. */
+    public const MAX_CHUNKS = 100_000;
 
     /** The frontend never halves below this after an nginx 413. */
     public const MIN_CHUNK_BYTES = 256 * 1024;
@@ -49,11 +56,15 @@ class CourseVideoUploadService
 
     private const CHUNK_DISK = 'local';
 
+    public const UPLOADING = 'uploading';
+
+    public const COMPLETE = 'complete';
+
     // ── Chunk size ─────────────────────────────────────────────────────────
 
     /**
      * The chunk size the frontend must use: what config asks for, lowered to
-     * fit THIS server's PHP limits. Sent to the frontend; chunk validation uses
+     * fit THIS server's PHP limits. Returned by start(); chunk validation uses
      * the same number, so the two can never disagree.
      */
     public function chunkSizeBytes(): int
@@ -112,66 +123,142 @@ class CourseVideoUploadService
         };
     }
 
-    // ── Chunks ─────────────────────────────────────────────────────────────
-
-    public function chunkDirectory(int $userId, string $uploadId): string
-    {
-        return self::CHUNK_ROOT.'/'.$userId.'/'.$uploadId;
-    }
+    // ── Start ──────────────────────────────────────────────────────────────
 
     /**
-     * Saves one chunk. Any order; sending the same index again replaces it,
-     * which is how the frontend retries a failed chunk.
+     * Opens an upload and hands back its uuid - the frontend never makes one.
+     * What the admin's browser read from the file (duration, size in pixels)
+     * travels here once, and is used when the lesson is created.
      *
-     * @return int the stored chunk's size in bytes
+     * @return array{upload_uuid: string, total_chunks: int, chunk_size_bytes: int, min_chunk_bytes: int}
      */
-    public function storeChunk(int $userId, string $uploadId, int $index, UploadedFile $chunk): int
+    public function start(int $userId, int $totalChunks, int $totalSize, string $fileName, int $durationSeconds, ?int $width, ?int $height): array
     {
-        Storage::disk(self::CHUNK_DISK)->putFileAs(
-            $this->chunkDirectory($userId, $uploadId),
-            $chunk,
-            $index.'.part',
-        );
+        $chunkSize = $this->chunkSizeBytes();
 
-        return (int) $chunk->getSize();
-    }
-
-    /**
-     * Indexes 0..totalChunks-1 that have not arrived.
-     *
-     * @return array<int, int>
-     */
-    public function missingChunks(int $userId, string $uploadId, int $totalChunks): array
-    {
-        $disk = Storage::disk(self::CHUNK_DISK);
-        $dir = $this->chunkDirectory($userId, $uploadId);
-
-        $missing = [];
-        for ($i = 0; $i < $totalChunks; $i++) {
-            if (! $disk->exists("{$dir}/{$i}.part")) {
-                $missing[] = $i;
-            }
+        // The declared chunks must be able to hold the declared size.
+        if ($totalChunks * $chunkSize < $totalSize) {
+            throw ValidationException::withMessages([
+                'total_chunks' => "{$totalChunks} chunks of at most {$chunkSize} bytes cannot hold {$totalSize} bytes.",
+            ]);
         }
 
-        return $missing;
+        $uuid = (string) Str::uuid();
+
+        $this->writeMeta($userId, $uuid, [
+            'status' => self::UPLOADING,
+            'total_chunks' => $totalChunks,
+            'total_size' => $totalSize,
+            'file_name' => $fileName,
+            'duration_seconds' => $durationSeconds,
+            'width' => $width,
+            'height' => $height,
+        ]);
+
+        return [
+            'upload_uuid' => $uuid,
+            'total_chunks' => $totalChunks,
+            'chunk_size_bytes' => $chunkSize,
+            'min_chunk_bytes' => self::MIN_CHUNK_BYTES,
+        ];
     }
 
-    // ── Assembly ───────────────────────────────────────────────────────────
+    // ── Chunks ─────────────────────────────────────────────────────────────
+
+    /**
+     * Saves one chunk. Any order; sending the same index again replaces it.
+     * The chunk that completes the set assembles the file and answers
+     * `complete`; every other one answers `pending`.
+     *
+     * @return array{status: string, received: int, total: int}
+     */
+    public function storeChunk(int $userId, string $uuid, int $index, UploadedFile $chunk): array
+    {
+        $meta = $this->meta($userId, $uuid);
+        $total = (int) $meta['total_chunks'];
+
+        if ($meta['status'] === self::COMPLETE) {
+            return ['status' => self::COMPLETE, 'received' => $total, 'total' => $total];
+        }
+
+        if ($index >= $total) {
+            throw ValidationException::withMessages([
+                'chunk_index' => "This upload has {$total} chunks (0 to ".($total - 1).').',
+            ]);
+        }
+
+        $disk = Storage::disk(self::CHUNK_DISK);
+        $dir = $this->chunkDirectory($userId, $uuid);
+        $disk->putFileAs($dir, $chunk, $index.'.part');
+
+        // Stopped early when more bytes arrive than were declared.
+        $parts = $this->partFiles($userId, $uuid);
+        $received = array_sum(array_map(fn (string $p) => $disk->size($p), $parts));
+        if ($received > (int) $meta['total_size']) {
+            $disk->deleteDirectory($dir);
+
+            throw CourseException::videoUploadInvalid('size_mismatch');
+        }
+
+        if (count($parts) < $total) {
+            return ['status' => 'pending', 'received' => count($parts), 'total' => $total];
+        }
+
+        return $this->finish($userId, $uuid, $total);
+    }
+
+    /**
+     * Assembles once all chunks are in. Two last chunks arriving at the same
+     * moment both get here: the lock lets one assemble while the other waits,
+     * then finds the upload complete.
+     *
+     * @return array{status: string, received: int, total: int}
+     */
+    private function finish(int $userId, string $uuid, int $total): array
+    {
+        return Cache::lock("course-upload-finish:{$userId}:{$uuid}", 1800)->block(600, function () use ($userId, $uuid, $total) {
+            $meta = $this->meta($userId, $uuid);
+            if ($meta['status'] === self::COMPLETE) {
+                return ['status' => self::COMPLETE, 'received' => $total, 'total' => $total];
+            }
+
+            try {
+                $file = $this->assemble($userId, $uuid, $total, (int) $meta['total_size']);
+            } catch (CourseException $e) {
+                // A file that is not an MP4, or of the wrong size, ends the upload.
+                Storage::disk(self::CHUNK_DISK)->deleteDirectory($this->chunkDirectory($userId, $uuid));
+
+                throw $e;
+            }
+
+            $this->writeMeta($userId, $uuid, [
+                ...$meta,
+                'status' => self::COMPLETE,
+                'path' => $file->path,
+                'mime_type' => $file->mimeType,
+                'size_bytes' => $file->sizeBytes,
+            ]);
+
+            // The parts have done their job; meta.json stays until a lesson
+            // takes the file (or the upload is cancelled / pruned).
+            foreach ($this->partFiles($userId, $uuid) as $part) {
+                Storage::disk(self::CHUNK_DISK)->delete($part);
+            }
+
+            return ['status' => self::COMPLETE, 'received' => $total, 'total' => $total];
+        });
+    }
 
     /**
      * Joins the chunks into one file on the video disk and verifies it.
-     * Streams chunk by chunk (stream_copy_to_stream), never holding the video
-     * in memory. The chunks are left in place: the caller discards them once
-     * its own transaction has committed.
+     * Streams chunk by chunk, never holding the video in memory.
      *
-     * @throws CourseException VIDEO_UPLOAD_INCOMPLETE (missing[]) or
-     *                         VIDEO_UPLOAD_INVALID (size_mismatch | not_mp4)
+     * @throws CourseException VIDEO_UPLOAD_INCOMPLETE or VIDEO_UPLOAD_INVALID
      */
-    public function assemble(int $userId, string $uploadId, int $totalChunks, int $totalSize): AssembledVideo
+    private function assemble(int $userId, string $uuid, int $totalChunks, int $totalSize): AssembledVideo
     {
-        $missing = $this->missingChunks($userId, $uploadId, $totalChunks);
+        $missing = $this->missingChunks($userId, $uuid, $totalChunks);
         if ($missing !== []) {
-            // Capped: a 10 000-chunk upload that never started needs no 10 000-item reply.
             throw CourseException::videoUploadIncomplete(array_slice($missing, 0, 500));
         }
 
@@ -192,7 +279,7 @@ class CourseVideoUploadService
         }
 
         $chunkDisk = Storage::disk(self::CHUNK_DISK);
-        $dir = $this->chunkDirectory($userId, $uploadId);
+        $dir = $this->chunkDirectory($userId, $uuid);
 
         try {
             for ($i = 0; $i < $totalChunks; $i++) {
@@ -217,8 +304,6 @@ class CourseVideoUploadService
         fclose($output);
         clearstatcache(true, $fullPath);
 
-        // Size first: cheap, and a short file is the usual failure (a chunk
-        // that was cut off or sent twice with different bytes).
         $size = (int) filesize($fullPath);
         if ($size !== $totalSize) {
             @unlink($fullPath);
@@ -236,16 +321,121 @@ class CourseVideoUploadService
         return new AssembledVideo($path, $mime, $size);
     }
 
-    /** After the lesson committed: the chunks have done their job. */
-    public function discardChunks(int $userId, string $uploadId): void
+    // ── Using and cancelling ───────────────────────────────────────────────
+
+    /**
+     * A COMPLETE upload of this user, ready to become a lesson's video.
+     *
+     * @return array{0: AssembledVideo, 1: array<string, mixed>} [the file, its meta]
+     *
+     * @throws CourseException VIDEO_UPLOAD_NOT_FOUND or VIDEO_UPLOAD_INCOMPLETE
+     */
+    public function completed(int $userId, string $uuid): array
     {
-        Storage::disk(self::CHUNK_DISK)->deleteDirectory($this->chunkDirectory($userId, $uploadId));
+        $meta = $this->meta($userId, $uuid);
+
+        if ($meta['status'] !== self::COMPLETE) {
+            throw CourseException::videoUploadIncomplete(
+                array_slice($this->missingChunks($userId, $uuid, (int) $meta['total_chunks']), 0, 500),
+            );
+        }
+
+        return [new AssembledVideo((string) $meta['path'], (string) $meta['mime_type'], (int) $meta['size_bytes']), $meta];
     }
 
-    /** The lesson transaction failed: drop the file, keep the chunks for a retry. */
-    public function discardAssembled(AssembledVideo $video): void
+    /** After a lesson took the file: the upload record has done its job. */
+    public function release(int $userId, string $uuid): void
     {
-        Storage::disk($this->videoDisk())->delete($video->path);
+        Storage::disk(self::CHUNK_DISK)->deleteDirectory($this->chunkDirectory($userId, $uuid));
+    }
+
+    /**
+     * The admin gave up: chunks, meta and an assembled file no lesson took are
+     * deleted. Always succeeds - cancelling twice, or an unknown upload, is fine.
+     */
+    public function cancel(int $userId, string $uuid): void
+    {
+        $meta = $this->readMeta($userId, $uuid);
+
+        if ($meta !== null && $meta['status'] === self::COMPLETE && ! empty($meta['path'])) {
+            Storage::disk($this->videoDisk())->delete((string) $meta['path']);
+        }
+
+        Storage::disk(self::CHUNK_DISK)->deleteDirectory($this->chunkDirectory($userId, $uuid));
+    }
+
+    // ── Internals ──────────────────────────────────────────────────────────
+
+    public function chunkDirectory(int $userId, string $uuid): string
+    {
+        return self::CHUNK_ROOT.'/'.$userId.'/'.strtolower($uuid);
+    }
+
+    /**
+     * Indexes 0..totalChunks-1 that have not arrived.
+     *
+     * @return array<int, int>
+     */
+    public function missingChunks(int $userId, string $uuid, int $totalChunks): array
+    {
+        $disk = Storage::disk(self::CHUNK_DISK);
+        $dir = $this->chunkDirectory($userId, $uuid);
+
+        $missing = [];
+        for ($i = 0; $i < $totalChunks; $i++) {
+            if (! $disk->exists("{$dir}/{$i}.part")) {
+                $missing[] = $i;
+            }
+        }
+
+        return $missing;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function partFiles(int $userId, string $uuid): array
+    {
+        return array_values(array_filter(
+            Storage::disk(self::CHUNK_DISK)->files($this->chunkDirectory($userId, $uuid)),
+            fn (string $f) => str_ends_with($f, '.part'),
+        ));
+    }
+
+    /**
+     * The upload's state. Someone else's upload, an unknown one and a
+     * cancelled one look the same: not found.
+     *
+     * @return array<string, mixed>
+     */
+    private function meta(int $userId, string $uuid): array
+    {
+        return $this->readMeta($userId, $uuid) ?? throw CourseException::videoUploadNotFound();
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function readMeta(int $userId, string $uuid): ?array
+    {
+        $path = $this->chunkDirectory($userId, $uuid).'/meta.json';
+        $disk = Storage::disk(self::CHUNK_DISK);
+
+        if (! $disk->exists($path)) {
+            return null;
+        }
+
+        $meta = json_decode((string) $disk->get($path), true);
+
+        return is_array($meta) ? $meta : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     */
+    private function writeMeta(int $userId, string $uuid, array $meta): void
+    {
+        Storage::disk(self::CHUNK_DISK)->put($this->chunkDirectory($userId, $uuid).'/meta.json', json_encode($meta));
     }
 
     public function videoDisk(): string

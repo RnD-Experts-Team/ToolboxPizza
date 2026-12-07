@@ -8,9 +8,9 @@ use App\Models\Course;
 use App\Models\CourseLesson;
 use App\Models\LessonProgress;
 use App\Models\ToolboxOutboxEvent;
+use App\Services\Courses\CourseVideoUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Tests\Concerns\BuildsCourseWorld;
 use Tests\Concerns\FakesAuthServer;
 use Tests\TestCase;
@@ -43,17 +43,18 @@ class CourseDecisionsTest extends TestCase
         }
     }
 
-    /** Decision: no limit on video size - a 50 GB upload passes validation. */
+    /** Decision: no limit on video size - a 50 GB upload is accepted at start. */
     public function test_there_is_no_video_size_limit(): void
     {
         $this->fakeAuthServer($this->trainer);
-        $course = $this->makeCourse(CourseStatus::Draft);
+        config(['toolbox.courses.chunk_size_mb' => 8]);
 
-        // It fails only because its chunks were never sent - not on its size.
-        $this->postJson("/api/v1/courses/{$course->id}/lessons", [
-            'type' => 'video', 'title' => 'Huge', 'upload_id' => (string) Str::uuid(), 'file_name' => 'huge.mp4',
-            'total_size' => 50 * 1024 ** 3, 'total_chunks' => 10_000, 'duration_seconds' => 21_600,
-        ], $this->headers())->assertUnprocessable()->assertJsonPath('error.code', 'VIDEO_UPLOAD_INCOMPLETE');
+        $size = 50 * 1024 ** 3;
+        $chunks = (int) ceil($size / app(CourseVideoUploadService::class)->chunkSizeBytes());
+
+        $this->postJson('/api/v1/media/video/uploads', [
+            'total_chunks' => $chunks, 'total_size' => $size, 'file_name' => 'huge.mp4', 'duration_seconds' => 21_600,
+        ], $this->headers())->assertCreated()->assertJsonPath('data.total_chunks', $chunks);
     }
 
     /** Decision: the completion threshold is fixed system-wide - no per-course or per-lesson setting. */
@@ -76,8 +77,7 @@ class CourseDecisionsTest extends TestCase
         $this->fakeAuthServer($learner);
         $question = $quiz->questions()->with('options')->first();
 
-        $this->postJson("/api/v1/my/courses/{$course->id}/lessons/{$quiz->id}/quiz/attempts", [
-            'attempt_no' => 1,
+        $this->postJson("/api/v1/lessons/{$quiz->id}/quiz-attempts", [
             'answers' => [$question->id => [$question->options->firstWhere('is_correct', true)->id]],
         ], $this->headers())->assertCreated()->assertJsonPath('data.course.status', 'completed');
 
@@ -98,7 +98,7 @@ class CourseDecisionsTest extends TestCase
         $learner = $this->makeUser(1);
         $enrollment = $this->enroll($learner, $course);
         $this->fakeAuthServer($learner);
-        $url = "/api/v1/my/courses/{$course->id}/lessons/{$video->id}/progress";
+        $url = "/api/v1/lessons/{$video->id}/progress";
 
         $this->postJson($url, ['segments' => [], 'position' => 0], $this->headers())->assertOk();
         $this->travel(30)->seconds();
@@ -119,11 +119,11 @@ class CourseDecisionsTest extends TestCase
         $stranger = $this->makeUser(1);
         $this->fakeAuthServer($stranger);
 
-        $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->assertNotFound();
-        $this->postJson("/api/v1/my/courses/{$course->id}/lessons/{$video->id}/progress", ['segments' => [], 'position' => 0], $this->headers())->assertNotFound();
-        $this->postJson("/api/v1/my/courses/{$course->id}/lessons/{$quiz->id}/quiz/attempts", ['attempt_no' => 1, 'answers' => []], $this->headers())->assertNotFound();
+        $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->assertNotFound();
+        $this->postJson("/api/v1/lessons/{$video->id}/progress", ['segments' => [], 'position' => 0], $this->headers())->assertNotFound();
+        $this->postJson("/api/v1/lessons/{$quiz->id}/quiz-attempts", ['answers' => []], $this->headers())->assertNotFound();
 
         $this->enroll($stranger, $course, CourseEnrollmentStatus::Cancelled);
-        $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->assertNotFound();
+        $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->assertNotFound();
     }
 }

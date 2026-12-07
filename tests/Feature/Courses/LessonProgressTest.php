@@ -49,7 +49,7 @@ class LessonProgressTest extends TestCase
         $lesson ??= $this->video;
 
         return $this->postJson(
-            "/api/v1/my/courses/{$this->course->id}/lessons/{$lesson->id}/progress",
+            "/api/v1/lessons/{$lesson->id}/progress",
             ['segments' => $segments, 'position' => $position],
             $this->headers(),
         );
@@ -183,7 +183,7 @@ class LessonProgressTest extends TestCase
         $long = $this->makeCourse(CourseStatus::Published);
         $other = $this->addVideoLesson($long, durationSeconds: 600);
         $this->enroll($this->authUser, $long);
-        $this->postJson("/api/v1/my/courses/{$long->id}/lessons/{$other->id}/progress", ['segments' => [[0, 300]], 'position' => 300], $this->headers())
+        $this->postJson("/api/v1/lessons/{$other->id}/progress", ['segments' => [[0, 300]], 'position' => 300], $this->headers())
             ->assertOk()
             ->assertJsonPath('data.max_position', 60)
             ->assertJsonPath('data.ignored_seconds', 240);
@@ -265,7 +265,7 @@ class LessonProgressTest extends TestCase
         $after = $this->addVideoLesson($course);
         $this->enroll($this->authUser, $course);
 
-        $this->postJson("/api/v1/my/courses/{$course->id}/lessons/{$after->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
+        $this->postJson("/api/v1/lessons/{$after->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
             ->assertOk();
         $this->assertNotNull($optional->id);
     }
@@ -276,12 +276,12 @@ class LessonProgressTest extends TestCase
         $this->report([], 0, $quiz)->assertNotFound();
 
         $foreign = $this->addVideoLesson($this->makeCourse(CourseStatus::Published));
-        $this->postJson("/api/v1/my/courses/{$this->course->id}/lessons/{$foreign->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
+        $this->postJson("/api/v1/lessons/{$foreign->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
             ->assertNotFound();
 
         $notMine = $this->makeCourse(CourseStatus::Published);
         $lesson = $this->addVideoLesson($notMine);
-        $this->postJson("/api/v1/my/courses/{$notMine->id}/lessons/{$lesson->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
+        $this->postJson("/api/v1/lessons/{$lesson->id}/progress", ['segments' => [], 'position' => 0], $this->headers())
             ->assertNotFound();
 
         $this->enrollment->update(['status' => CourseEnrollmentStatus::Cancelled]);
@@ -294,7 +294,7 @@ class LessonProgressTest extends TestCase
 
     public function test_the_report_shape_is_validated_and_bad_segments_are_just_ignored(): void
     {
-        $this->postJson("/api/v1/my/courses/{$this->course->id}/lessons/{$this->video->id}/progress", ['position' => 0], $this->headers())
+        $this->postJson("/api/v1/lessons/{$this->video->id}/progress", ['position' => 0], $this->headers())
             ->assertUnprocessable()->assertJsonValidationErrors('segments');
         $this->report(array_fill(0, 51, [0, 1]), 0)->assertUnprocessable()->assertJsonValidationErrors('segments');
         $this->report([[0, 1, 2]], 0)->assertUnprocessable();
@@ -305,7 +305,7 @@ class LessonProgressTest extends TestCase
 
     public function test_progress_runs_on_the_poll_limit_not_the_general_one(): void
     {
-        $route = Route::getRoutes()->getByName('api.v1.my.courses.lessons.progress.store');
+        $route = Route::getRoutes()->getByName('api.v1.lessons.progress.store');
 
         $this->assertContains('throttle:api-poll', $route->gatherMiddleware());
         $this->assertContains('throttle:api', $route->excludedMiddleware());

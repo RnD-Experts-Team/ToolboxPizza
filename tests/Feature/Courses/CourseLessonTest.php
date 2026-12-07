@@ -47,29 +47,25 @@ class CourseLessonTest extends TestCase
     }
 
     /**
-     * Sends a video's chunks the way the browser does and returns the fields
-     * that name the upload in the lesson request.
+     * A complete upload (start + every chunk, as the browser does) and the
+     * field that names it in the lesson request.
      *
-     * @return array<string, mixed>
+     * @return array{upload_uuid: string}
      */
     private function uploadVideo(int $size = 50_000, int $chunks = 3): array
     {
-        $uploadId = (string) Str::uuid();
-        $bytes = $this->mp4Bytes($size);
+        return ['upload_uuid' => $this->completedUpload($this->trainer->id, $size, $chunks)];
+    }
 
-        foreach (str_split($bytes, (int) ceil($size / $chunks)) as $i => $part) {
-            $this->uploads->storeChunk($this->trainer->id, $uploadId, $i, UploadedFile::fake()->createWithContent("{$i}.part", $part));
-        }
-
-        return [
-            'upload_id' => $uploadId,
-            'file_name' => 'how-to-stretch-dough.mp4',
-            'total_size' => $size,
-            'total_chunks' => $chunks,
-            'duration_seconds' => 312,
-            'width' => 1920,
-            'height' => 1080,
-        ];
+    /**
+     * @return array<int, string>
+     */
+    private function assembledFiles(): array
+    {
+        return array_values(array_filter(
+            Storage::disk('local')->allFiles('course-videos'),
+            fn ($p) => ! str_starts_with($p, CourseVideoUploadService::CHUNK_ROOT.'/'),
+        ));
     }
 
     private function addLesson(array $data): TestResponse
@@ -97,12 +93,13 @@ class CourseLessonTest extends TestCase
 
     // ── Video lessons ──────────────────────────────────────────────────────
 
-    public function test_a_video_lesson_assembles_its_upload_in_the_same_request(): void
+    public function test_a_video_lesson_takes_a_complete_upload(): void
     {
         $upload = $this->uploadVideo();
 
         $response = $this->addLesson(['type' => 'video', 'title' => 'Stretching dough'] + $upload);
 
+        // File name, duration and size in pixels come from the upload's start.
         $response->assertCreated()
             ->assertJsonPath('data.type', 'video')
             ->assertJsonPath('data.position', 1)
@@ -116,24 +113,42 @@ class CourseLessonTest extends TestCase
         $this->assertSame('video/mp4', $video->mime_type);
         Storage::disk('local')->assertExists($video->path);
 
-        // The chunks are gone once the lesson exists.
-        Storage::disk('local')->assertMissing($this->uploads->chunkDirectory($this->trainer->id, $upload['upload_id']));
+        // The upload record is gone once the lesson has the file...
+        Storage::disk('local')->assertMissing($this->uploads->chunkDirectory($this->trainer->id, $upload['upload_uuid']));
+
+        // ...so it cannot be used a second time.
+        $this->addLesson(['type' => 'video', 'title' => 'Again'] + $upload)
+            ->assertNotFound()->assertJsonPath('error.code', 'VIDEO_UPLOAD_NOT_FOUND');
     }
 
-    public function test_missing_chunks_are_reported_and_nothing_is_created(): void
+    public function test_an_upload_still_missing_chunks_is_refused_and_nothing_is_created(): void
     {
-        $upload = $this->uploadVideo(chunks: 3);
-        $upload['total_chunks'] = 5;
+        $uuid = $this->uploads->start($this->trainer->id, 3, 30_000, 'v.mp4', 60, null, null)['upload_uuid'];
+        $parts = str_split($this->mp4Bytes(30_000), 10_000);
+        $this->uploads->storeChunk($this->trainer->id, $uuid, 0, UploadedFile::fake()->createWithContent('0.part', $parts[0]));
+        $this->uploads->storeChunk($this->trainer->id, $uuid, 2, UploadedFile::fake()->createWithContent('2.part', $parts[2]));
 
-        $this->addLesson(['type' => 'video', 'title' => 'V'] + $upload)
+        $this->addLesson(['type' => 'video', 'title' => 'V', 'upload_uuid' => $uuid])
             ->assertUnprocessable()
             ->assertJsonPath('error.code', 'VIDEO_UPLOAD_INCOMPLETE')
-            ->assertJsonPath('error.missing', [3, 4]);
+            ->assertJsonPath('error.missing', [1]);
 
         $this->assertSame(0, CourseLesson::query()->count());
     }
 
-    public function test_a_failed_lesson_insert_keeps_the_chunks_for_a_retry_and_drops_the_file(): void
+    public function test_an_unknown_or_someone_elses_upload_is_not_found(): void
+    {
+        $this->addLesson(['type' => 'video', 'title' => 'V', 'upload_uuid' => (string) Str::uuid()])
+            ->assertNotFound()->assertJsonPath('error.code', 'VIDEO_UPLOAD_NOT_FOUND');
+
+        $theirs = $this->completedUpload($this->makeUser(77, 'Other admin')->id);
+        $this->addLesson(['type' => 'video', 'title' => 'V', 'upload_uuid' => $theirs])
+            ->assertNotFound()->assertJsonPath('error.code', 'VIDEO_UPLOAD_NOT_FOUND');
+
+        $this->assertSame(0, CourseLesson::query()->count());
+    }
+
+    public function test_a_failed_lesson_insert_keeps_the_upload_for_a_retry(): void
     {
         $upload = $this->uploadVideo();
         CourseVideo::creating(function () {
@@ -141,21 +156,20 @@ class CourseLessonTest extends TestCase
         });
 
         $this->addLesson(['type' => 'video', 'title' => 'V'] + $upload)->assertServerError();
-
-        $dir = $this->uploads->chunkDirectory($this->trainer->id, $upload['upload_id']);
-        Storage::disk('local')->assertExists("{$dir}/0.part");
-        $assembled = array_filter(
-            Storage::disk('local')->allFiles('course-videos'),
-            fn ($p) => ! str_starts_with($p, CourseVideoUploadService::CHUNK_ROOT.'/'),
-        );
-        $this->assertSame([], array_values($assembled), 'the assembled file is deleted');
         $this->assertSame(0, CourseLesson::query()->count());
+
+        // Still complete, file and all: the retry needs no new upload.
+        $this->assertCount(1, $this->assembledFiles());
+        CourseVideo::flushEventListeners();
+
+        $this->addLesson(['type' => 'video', 'title' => 'V'] + $upload)->assertCreated();
+        $this->assertSame(1, CourseLesson::query()->count());
     }
 
     public function test_a_double_clicked_add_is_refused_while_the_first_is_running(): void
     {
         $upload = $this->uploadVideo();
-        $lock = Cache::lock("course-upload:{$this->trainer->id}:{$upload['upload_id']}", 60);
+        $lock = Cache::lock("course-upload:{$this->trainer->id}:{$upload['upload_uuid']}", 60);
         $lock->get();
 
         $this->addLesson(['type' => 'video', 'title' => 'V'] + $upload)
@@ -165,17 +179,17 @@ class CourseLessonTest extends TestCase
         $this->addLesson(['type' => 'video', 'title' => 'V'] + $upload)->assertCreated();
     }
 
-    public function test_a_video_lesson_needs_its_upload_fields_and_takes_no_quiz_fields(): void
+    public function test_a_video_lesson_needs_its_upload_and_takes_no_quiz_fields(): void
     {
         $this->addLesson(['type' => 'video', 'title' => 'V'])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['upload_id', 'file_name', 'total_size', 'total_chunks', 'duration_seconds']);
+            ->assertJsonValidationErrors('upload_uuid');
+
+        $this->addLesson(['type' => 'video', 'title' => 'V', 'upload_uuid' => 'not-a-uuid'])
+            ->assertUnprocessable()->assertJsonValidationErrors('upload_uuid');
 
         $this->addLesson(['type' => 'video', 'title' => 'V', 'questions' => $this->questions(), 'pass_percent' => 50] + $this->uploadVideo())
             ->assertUnprocessable()->assertJsonValidationErrors(['questions', 'pass_percent']);
-
-        $this->addLesson(['type' => 'video', 'title' => 'V', 'duration_seconds' => 21601] + $this->uploadVideo())
-            ->assertUnprocessable()->assertJsonValidationErrors('duration_seconds');
     }
 
     public function test_a_video_can_be_replaced_until_someone_starts_watching(): void
@@ -194,8 +208,8 @@ class CourseLessonTest extends TestCase
         $this->postJson("/api/v1/courses/{$this->course->id}/lessons/{$lesson->id}", $upload, $this->headers())
             ->assertStatus(409)->assertJsonPath('error.code', 'LESSON_HAS_PROGRESS');
 
-        // Refused before assembling: the chunks are untouched for another use.
-        Storage::disk('local')->assertExists($this->uploads->chunkDirectory($this->trainer->id, $upload['upload_id']).'/0.part');
+        // Refused before touching the upload: it is still complete for another use.
+        $this->uploads->completed($this->trainer->id, $upload['upload_uuid']);
     }
 
     // ── Quiz lessons ───────────────────────────────────────────────────────
@@ -251,8 +265,8 @@ class CourseLessonTest extends TestCase
         $this->addLesson(['type' => 'quiz', 'title' => 'Q', 'pass_percent' => 0, 'max_attempts' => 11, 'questions' => $this->questions()])
             ->assertUnprocessable()->assertJsonValidationErrors(['pass_percent', 'max_attempts']);
 
-        $this->addLesson(['type' => 'quiz', 'title' => 'Q', 'upload_id' => (string) Str::uuid(), 'questions' => $this->questions()])
-            ->assertUnprocessable()->assertJsonValidationErrors('upload_id');
+        $this->addLesson(['type' => 'quiz', 'title' => 'Q', 'upload_uuid' => (string) Str::uuid(), 'questions' => $this->questions()])
+            ->assertUnprocessable()->assertJsonValidationErrors('upload_uuid');
     }
 
     public function test_questions_are_replaced_whole_until_the_first_attempt(): void
@@ -294,7 +308,7 @@ class CourseLessonTest extends TestCase
         $this->postJson("/api/v1/courses/{$this->course->id}/lessons/{$video->id}", ['pass_percent' => 50], $this->headers())
             ->assertUnprocessable()->assertJsonValidationErrors('pass_percent');
         $this->postJson("/api/v1/courses/{$this->course->id}/lessons/{$quiz->id}", $this->uploadVideo(), $this->headers())
-            ->assertUnprocessable()->assertJsonValidationErrors('upload_id');
+            ->assertUnprocessable()->assertJsonValidationErrors('upload_uuid');
     }
 
     // ── Order and removal ──────────────────────────────────────────────────

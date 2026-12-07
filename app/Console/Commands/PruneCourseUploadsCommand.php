@@ -6,6 +6,7 @@ use App\Models\CourseLesson;
 use App\Models\CourseVideo;
 use App\Services\Courses\CourseVideoUploadService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -17,7 +18,8 @@ use Illuminate\Support\Facades\Storage;
  * (config toolbox.courses.upload_stale_hours), so an upload or an assembly in
  * progress right now is never touched:
  *
- *  1. chunk folders no lesson was ever created from;
+ *  1. upload folders (chunks + meta.json) no lesson ever took - started and
+ *     left, or complete and never used (with their assembled file);
  *  2. course_videos rows no lesson points at (not even a removed lesson) -
  *     a replaced video, or a lesson insert that rolled back after the row;
  *  3. files in the video folder with no course_videos row at all - an
@@ -46,7 +48,7 @@ class PruneCourseUploadsCommand extends Command
 
         $staleChunkDirs = $this->staleChunkDirectories($horizon);
         $unusedVideos = $this->unusedVideos($hours);
-        $orphanFiles = $this->orphanVideoFiles($uploads->videoDisk(), $horizon);
+        $orphanFiles = $this->orphanVideoFiles($uploads->videoDisk(), $horizon, $this->filesOfLiveUploads($staleChunkDirs));
 
         $this->info("Stale window: {$hours}h.");
         $this->info('  abandoned chunk uploads: '.count($staleChunkDirs));
@@ -60,11 +62,16 @@ class PruneCourseUploadsCommand extends Command
         }
 
         $chunks = Storage::disk('local');
+        $videoDisk = Storage::disk($uploads->videoDisk());
         foreach ($staleChunkDirs as $dir) {
+            // A complete upload no lesson took: its assembled file goes with it.
+            $path = $this->assembledPath($dir);
+            if ($path !== null) {
+                $videoDisk->delete($path);
+            }
             $chunks->deleteDirectory($dir);
         }
 
-        $videoDisk = Storage::disk($uploads->videoDisk());
         foreach ($unusedVideos as $video) {
             $videoDisk->delete($video->path);
             $video->delete();
@@ -107,7 +114,7 @@ class PruneCourseUploadsCommand extends Command
     }
 
     /**
-     * @return \Illuminate\Support\Collection<int, CourseVideo>
+     * @return Collection<int, CourseVideo>
      */
     private function unusedVideos(int $hours)
     {
@@ -119,11 +126,12 @@ class PruneCourseUploadsCommand extends Command
 
     /**
      * Files under VIDEO_ROOT (never the chunk folder inside it) that no
-     * course_videos row names.
+     * course_videos row names - and no upload still in use has assembled
+     * (that file waits for its lesson).
      *
      * @return array<int, string>
      */
-    private function orphanVideoFiles(string $diskName, int $horizon): array
+    private function orphanVideoFiles(string $diskName, int $horizon, array $liveUploadFiles): array
     {
         $disk = Storage::disk($diskName);
         $known = CourseVideo::query()->pluck('path')->flip();
@@ -131,7 +139,7 @@ class PruneCourseUploadsCommand extends Command
 
         $orphans = [];
         foreach ($disk->allFiles(CourseVideoUploadService::VIDEO_ROOT) as $path) {
-            if (str_starts_with($path, $chunkPrefix) || $known->has($path)) {
+            if (str_starts_with($path, $chunkPrefix) || $known->has($path) || isset($liveUploadFiles[$path])) {
                 continue;
             }
 
@@ -141,5 +149,43 @@ class PruneCourseUploadsCommand extends Command
         }
 
         return $orphans;
+    }
+
+    /**
+     * The assembled file a complete upload names in its meta.json, if any.
+     */
+    private function assembledPath(string $uploadDir): ?string
+    {
+        $disk = Storage::disk('local');
+        if (! $disk->exists("{$uploadDir}/meta.json")) {
+            return null;
+        }
+
+        $meta = json_decode((string) $disk->get("{$uploadDir}/meta.json"), true);
+
+        return is_array($meta) && ! empty($meta['path']) ? (string) $meta['path'] : null;
+    }
+
+    /**
+     * Assembled files of uploads that are NOT being pruned: kept for their lesson.
+     *
+     * @param  array<int, string>  $staleDirs
+     * @return array<string, true>
+     */
+    private function filesOfLiveUploads(array $staleDirs): array
+    {
+        $disk = Storage::disk('local');
+        $stale = array_flip($staleDirs);
+        $files = [];
+
+        foreach ($disk->directories(CourseVideoUploadService::CHUNK_ROOT) as $userDir) {
+            foreach ($disk->directories($userDir) as $uploadDir) {
+                if (! isset($stale[$uploadDir]) && ($path = $this->assembledPath($uploadDir)) !== null) {
+                    $files[$path] = true;
+                }
+            }
+        }
+
+        return $files;
     }
 }

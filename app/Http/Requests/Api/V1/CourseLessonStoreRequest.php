@@ -4,15 +4,14 @@ namespace App\Http\Requests\Api\V1;
 
 use App\Enums\CourseLessonType;
 use App\Enums\QuizQuestionType;
-use App\Services\Courses\CourseVideoUploadService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
  * Adds a lesson to a course.
  *
- * video: names an upload whose chunks were already sent; this request
- *        assembles them (CourseVideoUploadService::assemble).
+ * video: names a COMPLETE upload (`upload_uuid`, from POST media/video/uploads);
+ *        its assembled file becomes the lesson's video.
  * quiz:  carries its questions; more can replace them later until the first
  *        attempt (QUIZ_LOCKED).
  *
@@ -50,7 +49,7 @@ class CourseLessonStoreRequest extends FormRequest
 
         if ($type === CourseLessonType::Quiz->value) {
             return $rules + self::quizSettingRules() + self::questionRules(required: true) + [
-                'upload_id' => ['prohibited'],
+                'upload_uuid' => ['prohibited'],
             ];
         }
 
@@ -58,25 +57,16 @@ class CourseLessonStoreRequest extends FormRequest
     }
 
     /**
-     * The upload being turned into this lesson's video, and what the admin's
-     * browser read from the file (there is no ffprobe on the server).
+     * The COMPLETE upload that becomes this lesson's video (POST media/video/uploads
+     * and its chunks). Its file name, duration and size in pixels were given when
+     * the upload started, so only its uuid travels here.
      *
      * @return array<string, mixed>
      */
     public static function videoRules(bool $required): array
     {
-        $presence = $required ? 'required' : 'required_with:upload_id';
-
         return [
-            'upload_id' => [$required ? 'required' : 'sometimes', 'uuid'],
-            'file_name' => [$presence, 'string', 'max:255'],
-            'total_size' => [$presence, 'integer', 'min:1'],
-            'total_chunks' => [$presence, 'integer', 'min:1', 'max:'.(CourseVideoUploadService::MAX_CHUNK_INDEX + 1)],
-            // Over 0 and at most 6 hours: the only check possible on a number
-            // the browser reports.
-            'duration_seconds' => [$presence, 'integer', 'min:1', 'max:21600'],
-            'width' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:10000'],
-            'height' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:10000'],
+            'upload_uuid' => [$required ? 'required' : 'sometimes', 'uuid'],
         ];
     }
 

@@ -194,6 +194,11 @@ return [
         'quiz_pass_percent' => 80,
         'quiz_max_attempts' => 3,
 
+        // The same answers arriving again within this many seconds of the last
+        // attempt are a double click or a retry: that attempt is returned and
+        // nothing is counted. (The client never sends an attempt number.)
+        'quiz_resend_window_seconds' => 10,
+
         // The "due soon" reminder goes out this many days before the due date.
         'reminder_days_before' => (int) env('TOOLBOX_COURSES_REMINDER_DAYS_BEFORE', 2),
 

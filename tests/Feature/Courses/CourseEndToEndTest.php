@@ -5,11 +5,9 @@ namespace Tests\Feature\Courses;
 use App\Enums\CourseEnrollmentStatus;
 use App\Models\CourseEnrollment;
 use App\Models\User;
-use App\Services\Courses\CourseVideoUploadService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Tests\Concerns\BuildsCourseWorld;
 use Tests\Concerns\FakesAuthServer;
 use Tests\Concerns\MakesMp4Bytes;
@@ -37,16 +35,17 @@ class CourseEndToEndTest extends TestCase
 
         $courseId = $this->postJson('/api/v1/courses', ['title' => 'Dough 101'], $this->headers())->assertCreated()->json('data.id');
 
-        $uploadId = (string) Str::uuid();
         $bytes = $this->mp4Bytes(40_000);
+        $uploadUuid = $this->postJson('/api/v1/media/video/uploads', [
+            'total_chunks' => 2, 'total_size' => strlen($bytes), 'file_name' => 'stretch.mp4', 'duration_seconds' => 60,
+        ], $this->headers())->assertCreated()->json('data.upload_uuid');
         foreach (str_split($bytes, 20_000) as $i => $part) {
-            $this->post("/api/v1/course-videos/uploads/{$uploadId}/chunks/{$i}", [
+            $this->post("/api/v1/media/video/uploads/{$uploadUuid}/chunks/{$i}", [
                 'chunk' => UploadedFile::fake()->createWithContent("{$i}.part", $part),
-            ], $this->headers())->assertOk();
+            ], $this->headers())->assertStatus($i === 1 ? 201 : 202);
         }
         $videoLessonId = $this->postJson("/api/v1/courses/{$courseId}/lessons", [
-            'type' => 'video', 'title' => 'Stretching', 'upload_id' => $uploadId, 'file_name' => 'stretch.mp4',
-            'total_size' => strlen($bytes), 'total_chunks' => 2, 'duration_seconds' => 60,
+            'type' => 'video', 'title' => 'Stretching', 'upload_uuid' => $uploadUuid,
         ], $this->headers())->assertCreated()->json('data.id');
 
         $quizLesson = $this->postJson("/api/v1/courses/{$courseId}/lessons", [
@@ -66,11 +65,11 @@ class CourseEndToEndTest extends TestCase
         // ── The learner ─────────────────────────────────────────────────
         $this->authUser = User::query()->findOrFail($learner->id);
 
-        $course = $this->getJson("/api/v1/my/courses/{$courseId}", $this->headers())->assertOk()->json('data');
+        $course = $this->getJson("/api/v1/course-learning/{$courseId}", $this->headers())->assertOk()->json('data');
         $this->assertSame(['open', 'locked'], array_column($course['lessons'], 'state'));
         $this->assertSame($bytes, $this->get($course['lessons'][0]['video']['stream_url'])->streamedContent());
 
-        $progress = "/api/v1/my/courses/{$courseId}/lessons/{$videoLessonId}/progress";
+        $progress = "/api/v1/lessons/{$videoLessonId}/progress";
         $this->postJson($progress, ['segments' => [], 'position' => 0], $this->headers())->assertOk();
         foreach ([[0, 30], [30, 55]] as [$from, $to]) {
             $this->travel($to - $from)->seconds();
@@ -80,11 +79,11 @@ class CourseEndToEndTest extends TestCase
 
         $questionId = $quizLesson['quiz']['questions'][0]['id'];
         $rightId = $quizLesson['quiz']['questions'][0]['options'][0]['id'];
-        $this->postJson("/api/v1/my/courses/{$courseId}/lessons/{$quizLesson['id']}/quiz/attempts", [
-            'attempt_no' => 1, 'answers' => [$questionId => [$rightId]],
+        $this->postJson("/api/v1/lessons/{$quizLesson['id']}/quiz-attempts", [
+            'answers' => [$questionId => [$rightId]],
         ], $this->headers())->assertCreated()->assertJsonPath('data.course.status', 'completed');
 
-        $this->getJson('/api/v1/my/courses', $this->headers())
+        $this->getJson('/api/v1/course-learning', $this->headers())
             ->assertJsonPath('data.to_do', [])
             ->assertJsonPath('data.completed.0.course.id', $courseId);
 

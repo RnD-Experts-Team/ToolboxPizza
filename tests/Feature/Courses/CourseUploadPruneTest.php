@@ -46,6 +46,25 @@ class CourseUploadPruneTest extends TestCase
         return $video->fresh();
     }
 
+    public function test_a_complete_upload_no_lesson_took_goes_with_its_file_and_a_fresh_one_stays(): void
+    {
+        $complete = fn (string $id) => json_encode(['status' => 'complete', 'path' => "course-videos/2026/12/{$id}.mp4"]);
+
+        // Old: meta and file both past the window.
+        $this->putAged('course-videos/2026/12/old.mp4', 30);
+        $this->putAged('course-videos/uploads/9001/old/meta.json', 30, $complete('old'));
+        // Fresh meta, but its file a little older than the window: the file waits for its lesson.
+        $this->putAged('course-videos/2026/12/fresh.mp4', 30);
+        $this->putAged('course-videos/uploads/9001/fresh/meta.json', 1, $complete('fresh'));
+
+        $this->artisan('courses:prune-uploads')->assertSuccessful();
+
+        Storage::disk('local')->assertMissing('course-videos/uploads/9001/old');
+        Storage::disk('local')->assertMissing('course-videos/2026/12/old.mp4');
+        Storage::disk('local')->assertExists('course-videos/uploads/9001/fresh/meta.json');
+        Storage::disk('local')->assertExists('course-videos/2026/12/fresh.mp4');
+    }
+
     public function test_abandoned_chunk_uploads_go_and_active_ones_stay(): void
     {
         $this->putAged('course-videos/uploads/9001/old-upload/0.part', 30);

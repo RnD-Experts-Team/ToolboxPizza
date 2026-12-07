@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\Storage;
  *  - a locked lesson's video link or questions;
  *  - the right answers, until the quiz is passed or out of attempts.
  */
-class MyCourseQueryService
+class CourseLearningQueryService
 {
     public function __construct(
         private readonly LessonAccess $access,

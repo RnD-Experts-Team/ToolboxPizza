@@ -8,7 +8,8 @@ use Illuminate\Foundation\Http\FormRequest;
  * A partial lesson update. The type never changes.
  *
  * questions: a whole-list replace, refused after the first attempt (QUIZ_LOCKED).
- * upload_id: a new video, refused once anyone started watching (LESSON_HAS_PROGRESS).
+ * upload_uuid: a complete upload that replaces the video, refused once anyone
+ *              started watching (LESSON_HAS_PROGRESS).
  *
  * Fields that belong to the other lesson type are refused by CourseService,
  * which knows the lesson's type.

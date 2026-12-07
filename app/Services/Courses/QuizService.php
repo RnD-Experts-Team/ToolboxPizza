@@ -23,9 +23,11 @@ use Illuminate\Support\Facades\DB;
  *             A wrong pick cancels a right one, and it never goes below 0.
  * Duplicate option ids, and ids that belong to another question, are ignored.
  *
- * Attempts: max_attempts (+ any extra HQ granted). `attempt_no` must be the
- * next one; sending the same attempt again (a retry after a timeout) returns
- * the stored result and does not count twice.
+ * Attempts: max_attempts (+ any extra HQ granted). The SERVER numbers them -
+ * the client sends only the answers. A double click, or a retry after a
+ * timeout, does not use up an attempt: the person's rows are locked, and the
+ * SAME answers arriving again within `quiz_resend_window_seconds` (10) of the
+ * last attempt get that attempt's stored result back.
  *
  * The right answers are revealed only once the quiz is passed or the last
  * attempt is used - never while attempts remain.
@@ -41,11 +43,10 @@ class QuizService
      * @param  array<int|string, mixed>  $answers  question id => [option id, ...]
      * @return array<string, mixed>
      */
-    public function submit(User $user, int $courseId, int $lessonId, int $attemptNo, array $answers): array
+    public function submit(User $user, int $lessonId, array $answers): array
     {
-        return DB::transaction(function () use ($user, $courseId, $lessonId, $attemptNo, $answers) {
-            $enrollment = $this->access->enrollmentFor($user, $courseId, lock: true);
-            $lesson = $this->access->lessonOf($enrollment, $lessonId);
+        return DB::transaction(function () use ($user, $lessonId, $answers) {
+            [$enrollment, $lesson] = $this->access->forLearner($user, $lessonId, lock: true);
 
             if (! $lesson->isQuiz()) {
                 throw (new ModelNotFoundException)->setModel(CourseLesson::class);
@@ -56,13 +57,14 @@ class QuizService
                 ['user_id' => $user->id],
             );
 
-            // A resend of an attempt already stored: same answer, no new attempt.
-            $stored = QuizAttempt::query()
-                ->where('lesson_progress_id', $progress->id)
-                ->where('attempt_no', $attemptNo)
-                ->first();
-            if ($stored !== null) {
-                return $this->reply($enrollment, $lesson, $progress, $stored, resent: true);
+            $lesson->load('questions.options');
+            [$points, $clean, $score] = $this->score($lesson, $answers);
+
+            // The same answers again, moments after the last attempt: a double
+            // click or a retry - answer with that attempt, count nothing.
+            $resent = $this->recentSameAttempt($progress, $clean);
+            if ($resent !== null) {
+                return $this->reply($enrollment, $lesson, $progress, $resent, resent: true);
             }
 
             if (! $this->access->isFreeMode($enrollment)) {
@@ -76,12 +78,7 @@ class QuizService
             if ($progress->attempts_used >= $allowed) {
                 throw CourseException::quizNoAttemptsLeft($allowed);
             }
-            if ($attemptNo !== $progress->attempts_used + 1) {
-                throw CourseException::quizAttemptOutOfOrder($progress->attempts_used + 1);
-            }
 
-            $lesson->load('questions.options');
-            [$points, $clean, $score] = $this->score($lesson, $answers);
             $passed = $score >= (int) $lesson->pass_percent;
 
             $attempt = QuizAttempt::query()->create([
@@ -89,7 +86,7 @@ class QuizService
                 'enrollment_id' => $enrollment->id,
                 'lesson_id' => $lesson->id,
                 'user_id' => $user->id,
-                'attempt_no' => $attemptNo,
+                'attempt_no' => $progress->attempts_used + 1,
                 'score' => $score,
                 'passed' => $passed,
                 'submitted_at' => now(),
@@ -109,6 +106,32 @@ class QuizService
 
             return $this->reply($enrollment, $lesson, $progress, $attempt, resent: false);
         });
+    }
+
+    /**
+     * The person's last attempt at this quiz, if it was submitted within the
+     * resend window with exactly these (cleaned) answers.
+     *
+     * @param  array<int, array<int, int>>  $clean
+     */
+    private function recentSameAttempt(LessonProgress $progress, array $clean): ?QuizAttempt
+    {
+        $last = QuizAttempt::query()
+            ->where('lesson_progress_id', $progress->id)
+            ->with('answers')
+            ->orderByDesc('attempt_no')
+            ->first();
+
+        $window = (int) config('toolbox.courses.quiz_resend_window_seconds');
+        if ($last === null || $last->submitted_at->lt(now()->subSeconds($window))) {
+            return null;
+        }
+
+        $previous = $last->answerMap();
+        ksort($previous);
+        ksort($clean);
+
+        return $previous == $clean ? $last : null;
     }
 
     /**

@@ -10,12 +10,12 @@ use App\Http\Controllers\Api\V1\CalendarTypeController;
 use App\Http\Controllers\Api\V1\CourseAssignmentController;
 use App\Http\Controllers\Api\V1\CourseController;
 use App\Http\Controllers\Api\V1\CourseEnrollmentController;
+use App\Http\Controllers\Api\V1\CourseLearningController;
 use App\Http\Controllers\Api\V1\CourseLessonController;
 use App\Http\Controllers\Api\V1\CourseMediaController;
 use App\Http\Controllers\Api\V1\CourseReportController;
 use App\Http\Controllers\Api\V1\CourseVideoUploadController;
 use App\Http\Controllers\Api\V1\LessonProgressController;
-use App\Http\Controllers\Api\V1\MyCourseController;
 use App\Http\Controllers\Api\V1\QuizAttemptController;
 use App\Http\Controllers\Api\V1\TicketCatalogController;
 use App\Http\Controllers\Api\V1\TicketController;
@@ -313,18 +313,24 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     Route::post('calendar/reminders/{id}/cancel', [CalendarReminderController::class, 'cancel'])->whereNumber('id')->name('api.v1.calendar.reminders.cancel');
 
     /*
-     | Courses (manage courses). A video arrives in chunks, ScreensPizza-style:
-     | the browser makes the upload id, sends the chunks in any order (resending
-     | one replaces it), then names the upload id when it creates the lesson -
-     | that request assembles the file. There is no init and no complete route.
+     | Courses (manage courses). A video arrives in chunks, the NotificationsPizza
+     | way: START issues the upload uuid (the frontend never makes one), the
+     | chunks follow in any order (resending one replaces it) and the last one
+     | assembles the file; DELETE cancels. A complete upload becomes a lesson's
+     | video by naming its uuid on POST courses/{id}/lessons.
      |
      | The chunk route REPLACES `throttle:api` with `api-upload-chunk`: a big
      | video is thousands of chunks, far past the general write limit.
      */
-    Route::post('course-videos/uploads/{upload}/chunks/{chunkIndex}', [CourseVideoUploadController::class, 'chunk'])
-        ->whereUuid('upload')->whereNumber('chunkIndex')
+    Route::post('media/video/uploads', [CourseVideoUploadController::class, 'start'])
+        ->name('api.v1.media.video.uploads.store');
+    Route::post('media/video/uploads/{uploadUuid}/chunks/{chunkIndex}', [CourseVideoUploadController::class, 'chunk'])
+        ->whereUuid('uploadUuid')->whereNumber('chunkIndex')
         ->withoutMiddleware('throttle:api')->middleware('throttle:api-upload-chunk')
-        ->name('api.v1.course-videos.uploads.chunks.store');
+        ->name('api.v1.media.video.uploads.chunks.store');
+    Route::delete('media/video/uploads/{uploadUuid}', [CourseVideoUploadController::class, 'cancel'])
+        ->whereUuid('uploadUuid')
+        ->name('api.v1.media.video.uploads.destroy');
 
     // The builder. Updates are ONE partial POST each: a course's title,
     // description, cover, lesson order and status move (publish / archive /
@@ -368,17 +374,20 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     Route::get('course-people/{userId}', [CourseReportController::class, 'personCourses'])
         ->whereNumber('userId')->name('api.v1.course-people.show');
 
-    // The learner (any signed-in user). A course not assigned to the caller is
-    // a 404. Progress is a poll-rate route (every 30 s of playback), so it
-    // REPLACES `throttle:api` with `api-poll`.
-    Route::get('my/courses', [MyCourseController::class, 'index'])->name('api.v1.my.courses.index');
-    Route::get('my/courses/{courseId}', [MyCourseController::class, 'show'])->whereNumber('courseId')->name('api.v1.my.courses.show');
-    Route::post('my/courses/{courseId}/lessons/{lessonId}/progress', [LessonProgressController::class, 'store'])
-        ->whereNumber('courseId')->whereNumber('lessonId')
+    // The learner (any signed-in user), always about the CALLER - like
+    // `GET tickets` is the caller's inbox. A course not assigned to them, or a
+    // lesson of one, is a 404. Progress and quiz attempts name only the lesson:
+    // its course is its own. Progress is a poll-rate route (every 30 s of
+    // playback), so it REPLACES `throttle:api` with `api-poll`.
+    Route::get('course-learning', [CourseLearningController::class, 'index'])->name('api.v1.course-learning.index');
+    Route::get('course-learning/{courseId}', [CourseLearningController::class, 'show'])
+        ->whereNumber('courseId')->name('api.v1.course-learning.show');
+    Route::post('lessons/{lessonId}/progress', [LessonProgressController::class, 'store'])
+        ->whereNumber('lessonId')
         ->withoutMiddleware('throttle:api')->middleware('throttle:api-poll')
-        ->name('api.v1.my.courses.lessons.progress.store');
-    Route::post('my/courses/{courseId}/lessons/{lessonId}/quiz/attempts', [QuizAttemptController::class, 'store'])
-        ->whereNumber('courseId')->whereNumber('lessonId')->name('api.v1.my.courses.lessons.quiz.attempts.store');
+        ->name('api.v1.lessons.progress.store');
+    Route::post('lessons/{lessonId}/quiz-attempts', [QuizAttemptController::class, 'store'])
+        ->whereNumber('lessonId')->name('api.v1.lessons.quiz-attempts.store');
 });
 
 /*

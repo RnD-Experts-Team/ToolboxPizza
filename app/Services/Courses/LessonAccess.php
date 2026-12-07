@@ -50,6 +50,23 @@ class LessonAccess
     }
 
     /**
+     * The learner routes name only the lesson (lessons/{lessonId}/...): the
+     * course is the lesson's own. A removed lesson, or one of a course the
+     * learner is not on, is a 404 - same as any course they may not see.
+     *
+     * @return array{0: CourseEnrollment, 1: CourseLesson}
+     */
+    public function forLearner(User $user, int $lessonId, bool $lock = false): array
+    {
+        $lesson = CourseLesson::query()->find($lessonId);
+        if ($lesson === null) {
+            throw (new ModelNotFoundException)->setModel(CourseLesson::class);
+        }
+
+        return [$this->enrollmentFor($user, (int) $lesson->course_id, $lock), $lesson];
+    }
+
+    /**
      * A live lesson of this course, or 404.
      */
     public function lessonOf(CourseEnrollment $enrollment, int $lessonId): CourseLesson

@@ -87,7 +87,7 @@ class CourseQueryService
                 'chunk_size_bytes' => $this->uploads->chunkSizeBytes(),
                 // After an nginx 413, halve the chunk size - never below this.
                 'min_chunk_bytes' => CourseVideoUploadService::MIN_CHUNK_BYTES,
-                'max_chunks' => CourseVideoUploadService::MAX_CHUNK_INDEX + 1,
+                'max_chunks' => CourseVideoUploadService::MAX_CHUNKS,
             ],
         ];
     }

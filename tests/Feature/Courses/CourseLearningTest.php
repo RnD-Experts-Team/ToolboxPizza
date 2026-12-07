@@ -16,7 +16,7 @@ use Tests\TestCase;
  * What the learner sees: their list, and one course with lesson states,
  * stream links for open videos, and quizzes without the answers.
  */
-class MyCoursesTest extends TestCase
+class CourseLearningTest extends TestCase
 {
     use BuildsCourseWorld, FakesAuthServer, RefreshDatabase;
 
@@ -48,7 +48,7 @@ class MyCoursesTest extends TestCase
         $this->enroll($this->learner, $this->makeCourse(CourseStatus::Archived, ['title' => 'Archived']));
         $this->enroll($this->makeUser(2), $this->makeCourse(CourseStatus::Published, ['title' => 'Theirs']));
 
-        $data = $this->getJson('/api/v1/my/courses', $this->headers())->assertOk()->json('data');
+        $data = $this->getJson('/api/v1/course-learning', $this->headers())->assertOk()->json('data');
 
         $this->assertSame(['Late', 'Soon', 'Later'], array_column(array_column($data['to_do'], 'course'), 'title'));
         $this->assertTrue($data['to_do'][0]['enrollment']['is_overdue']);
@@ -64,7 +64,7 @@ class MyCoursesTest extends TestCase
         $enrollment = $this->enroll($this->learner, $course, CourseEnrollmentStatus::InProgress);
         $this->progressFor($enrollment, $video, ['completed_at' => now(), 'max_position' => 280, 'last_position' => 280, 'percent' => 93]);
 
-        $data = $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->assertOk()->json('data');
+        $data = $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->assertOk()->json('data');
         [$v, $q, $l] = $data['lessons'];
 
         $this->assertFalse($data['free_mode']);
@@ -96,7 +96,7 @@ class MyCoursesTest extends TestCase
         $enrollment = $this->enroll($this->learner, $course, CourseEnrollmentStatus::InProgress);
         $this->progressFor($enrollment, $quiz, ['completed_at' => now(), 'attempts_used' => 1, 'best_score' => 100]);
 
-        $q = $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->json('data.lessons.0.quiz');
+        $q = $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->json('data.lessons.0.quiz');
 
         $this->assertTrue($q['answers_revealed']);
         $this->assertSame([true, false], array_column($q['questions'][0]['options'], 'is_correct'));
@@ -109,7 +109,7 @@ class MyCoursesTest extends TestCase
         $this->addVideoLesson($course);
         $this->enroll($this->learner, $course, CourseEnrollmentStatus::Completed);
 
-        $data = $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->json('data');
+        $data = $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->json('data');
 
         $this->assertTrue($data['free_mode']);
         $this->assertSame(['open', 'open'], array_column($data['lessons'], 'state'));
@@ -126,9 +126,9 @@ class MyCoursesTest extends TestCase
         $this->enroll($this->makeUser(2), $theirs);
 
         foreach ([$cancelled, $archived, $theirs] as $course) {
-            $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->assertNotFound();
+            $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->assertNotFound();
         }
-        $this->getJson('/api/v1/my/courses/999', $this->headers())->assertNotFound();
+        $this->getJson('/api/v1/course-learning/999', $this->headers())->assertNotFound();
     }
 
     public function test_the_stream_link_from_my_course_actually_plays(): void
@@ -139,7 +139,7 @@ class MyCoursesTest extends TestCase
         Storage::disk('local')->put($video->video->path, 'ftyp-bytes');
         $this->enroll($this->learner, $course);
 
-        $url = $this->getJson("/api/v1/my/courses/{$course->id}", $this->headers())->json('data.lessons.0.video.stream_url');
+        $url = $this->getJson("/api/v1/course-learning/{$course->id}", $this->headers())->json('data.lessons.0.video.stream_url');
 
         $response = $this->get($url)->assertOk();
         $this->assertSame('ftyp-bytes', $response->streamedContent());
