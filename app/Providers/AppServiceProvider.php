@@ -105,24 +105,6 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(60)->by(self::tokenKey($request)),
             Limit::perMinute(20)->by('target:'.self::tokenKey($request)),
         ]);
-
-        // Course video chunks, copied from ScreensPizza. The chunk route DROPS
-        // `throttle:api` (its write limit would stop a big upload in seconds)
-        // and carries its own per-IP ceiling. With 1 MB chunks a 2 GB video is
-        // ~2000 requests, inside one minute of this.
-        RateLimiter::for('api-upload-chunk', fn (Request $request) => [
-            Limit::perMinute(2000)->by(self::tokenKey($request)),
-            Limit::perMinute(5000)->by('ceiling:ip:'.$request->ip()),
-            Limit::perMinute(600)->by('target:'.self::tokenKey($request)),
-        ]);
-
-        // The signed course-video stream. It has no bearer (a <video> tag sends
-        // none), so it is keyed on the IP - and a store's staff share one NAT
-        // address, while seeking makes a player issue several Range requests.
-        RateLimiter::for('media', fn (Request $request) => [
-            Limit::perMinute(3000)->by('media:ip:'.$request->ip()),
-            Limit::perMinute(1200)->by('target:media:ip:'.$request->ip()),
-        ]);
     }
 
     /**
