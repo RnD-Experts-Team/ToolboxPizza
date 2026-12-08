@@ -50,6 +50,7 @@
              TicketBroadcastTest flip them on for themselves. -->
         <env name="TOOLBOX_TICKET_NOTIFICATIONS_ENABLED" value="false"/>
         <env name="TOOLBOX_TICKET_REALTIME_ENABLED" value="false"/>
+        <env name="TOOLBOX_COURSE_NOTIFICATIONS_ENABLED" value="false"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
