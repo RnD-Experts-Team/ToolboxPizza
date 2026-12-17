@@ -10,6 +10,11 @@ $toolboxSubject = $devMode
     ? 'toolbox.testing.v1.>'
     : 'toolbox.v1.>';
 
+// Incentives lists (people, months) owned by the Data service, LC_PIZZA_DATA.
+$dataIncentiveSubject = $devMode
+    ? 'data.testing.v1.incentive.>'
+    : 'data.v1.incentive.>';
+
 $notificationsSubject = $devMode
     ? 'notifications.testing.v1.>'
     : 'notifications.v1.>';
@@ -53,7 +58,7 @@ return [
      * Streams consumed by THIS service. Each stream gets its own durable pull
      * consumer.
      *
-     * Only AUTH. Breaks are per-user and nothing here is store-scoped, so
+     * AUTH, plus DATA's incentive lists (below). Breaks are per-user and nothing here is store-scoped, so
      * stores are not replicated. The tickets slice will want them; the handler
      * pattern is identical (updateOrCreate on a replicated primary key) and
      * the auth middleware needs no change either way — its buildStoreContext()
@@ -78,6 +83,21 @@ return [
                 : env('NATS_AUTH_DURABLE', 'TOOLBOX_AUTH_CONSUMER'),
             'filter_subject' => $authSubject,
         ],
+        // Incentives: the people and month lists the coverage form validates
+        // against. Data owns both. Created by hand like the one above, e.g.
+        //   nats consumer add DATA_EVENTS TOOLBOX_DATA_CONSUMER --filter 'data.v1.incentive.>' --pull
+        // (the stream name is whatever Data publishes to; override with
+        // NATS_DATA_STREAM). Set NATS_DATA_ENABLED=0 until that consumer
+        // exists: a missing one costs the auth stream a 1s backoff per loop.
+        ...((bool) env('NATS_DATA_ENABLED', true) ? [[
+            'name' => $devMode
+                ? env('NATS_DATA_STREAM', 'DATA_TESTING_EVENTS')
+                : env('NATS_DATA_STREAM', 'DATA_EVENTS'),
+            'durable' => $devMode
+                ? env('NATS_DATA_DURABLE', 'TOOLBOX_DATA_TESTING_CONSUMER')
+                : env('NATS_DATA_DURABLE', 'TOOLBOX_DATA_CONSUMER'),
+            'filter_subject' => $dataIncentiveSubject,
+        ]] : []),
     ],
 
     'pull' => [
