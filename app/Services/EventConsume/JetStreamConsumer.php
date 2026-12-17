@@ -36,8 +36,10 @@ class JetStreamConsumer
     private const SUBJECT_ALLOW_PREFIXES = [
         'auth.v1.',
         'auth.testing.v1.',
-        // auth only: this service replicates users and nothing else. Widen this
+        // Incentive lists from the Data service (LC_PIZZA_DATA). Widen this
         // together with config/nats.php streams and the EventRouter map.
+        'data.v1.incentive.',
+        'data.testing.v1.incentive.',
     ];
 
     private ?Client $client = null;

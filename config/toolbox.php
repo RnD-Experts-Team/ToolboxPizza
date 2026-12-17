@@ -209,4 +209,20 @@ return [
             'enabled' => (bool) env('TOOLBOX_COURSE_NOTIFICATIONS_ENABLED', true),
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Incentives (coverages)
+    |--------------------------------------------------------------------------
+    | Recording a coverage tells the ABSENT person in their bell. The people and
+    | month lists come from the Data service over data.v1.incentive.*.
+    */
+    'incentives' => [
+        // Where the "covered for you" notification sends the absent person.
+        'action_url' => env('TOOLBOX_INCENTIVES_ACTION_URL', '/toolbox/incentives'),
+
+        'notifications' => [
+            'enabled' => (bool) env('TOOLBOX_INCENTIVE_NOTIFICATIONS_ENABLED', true),
+        ],
+    ],
 ];

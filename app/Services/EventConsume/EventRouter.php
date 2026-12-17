@@ -2,6 +2,10 @@
 
 namespace App\Services\EventConsume;
 
+use App\Services\EventConsume\Handlers\IncentiveDisputeDecidedHandler;
+use App\Services\EventConsume\Handlers\IncentiveMonthUpdatedHandler;
+use App\Services\EventConsume\Handlers\IncentivePersonUpsertedHandler;
+use App\Services\EventConsume\Handlers\IncentiveWeekPublishedHandler;
 use App\Services\EventConsume\Handlers\StoreCreatedHandler;
 use App\Services\EventConsume\Handlers\StoreDeletedHandler;
 use App\Services\EventConsume\Handlers\StoreUpdatedHandler;
@@ -27,10 +31,14 @@ class EventRouter
             ? 'auth.testing.v1'
             : 'auth.v1';
 
+        $dataPrefix = $devMode
+            ? 'data.testing.v1'
+            : 'data.v1';
+
         $this->map = [
             // USERS (source of truth: pizzasys)
             //
-            // The only subjects this service consumes. A user must exist here
+            // A user must exist here
             // before they can use anything — AuthTokenStoreScopeMiddleware
             // returns 401 'user not synced yet' otherwise — so `nats:consume`
             // has to run supervised.
@@ -55,6 +63,16 @@ class EventRouter
             "{$authPrefix}.assignment.user_role_store.bulk_assigned" => UserStoreRoleBulkAssignedHandler::class,
             "{$authPrefix}.assignment.user_role_store.toggled" => UserStoreRoleToggledHandler::class,
             "{$authPrefix}.assignment.user_role_store.removed" => UserStoreRoleRemovedHandler::class,
+
+            // INCENTIVES (source of truth: the Data service, LC_PIZZA_DATA).
+            // Copies of its people and month lists, which the coverage form
+            // validates against. Both are full snapshots, so an upsert.
+            "{$dataPrefix}.incentive.person.upserted" => IncentivePersonUpsertedHandler::class,
+            "{$dataPrefix}.incentive.month.updated" => IncentiveMonthUpdatedHandler::class,
+            // The published weekly cards the dispute form is built from, and
+            // Data's decisions on the disputes submitted here.
+            "{$dataPrefix}.incentive.week.published" => IncentiveWeekPublishedHandler::class,
+            "{$dataPrefix}.incentive.dispute.decided" => IncentiveDisputeDecidedHandler::class,
         ];
     }
 

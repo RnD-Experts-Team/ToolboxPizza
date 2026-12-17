@@ -15,6 +15,8 @@ use App\Http\Controllers\Api\V1\CourseLessonController;
 use App\Http\Controllers\Api\V1\CourseMediaController;
 use App\Http\Controllers\Api\V1\CourseReportController;
 use App\Http\Controllers\Api\V1\CourseVideoUploadController;
+use App\Http\Controllers\Api\V1\IncentiveCoverageController;
+use App\Http\Controllers\Api\V1\IncentiveDisputeController;
 use App\Http\Controllers\Api\V1\LessonProgressController;
 use App\Http\Controllers\Api\V1\QuizAttemptController;
 use App\Http\Controllers\Api\V1\TicketCatalogController;
@@ -209,6 +211,25 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
         // The resolution made observable: who this reaches, and why.
         Route::get('tickets/{ticketId}/recipients', [TicketController::class, 'recipients'])
             ->whereNumber('ticketId')->name('api.v1.stores.tickets.recipients');
+
+        /*
+        |----------------------------------------------------------------------
+        | Incentives: disputes. The store manager disputes points lost on a
+        | week the Data service (LC_PIZZA_DATA) published; Data decides. Here
+        | {storeId} is also Data's store id - both are the store code - and is
+        | not resolved against `stores` (the cards are keyed by it).
+        |----------------------------------------------------------------------
+        */
+        Route::get('incentive-weeks', [IncentiveDisputeController::class, 'weeks'])
+            ->name('api.v1.stores.incentive-weeks.index');
+        Route::get('incentive-disputes', [IncentiveDisputeController::class, 'index'])
+            ->name('api.v1.stores.incentive-disputes.index');
+        Route::post('incentive-disputes', [IncentiveDisputeController::class, 'store'])
+            ->middleware('throttle:api-upload')->name('api.v1.stores.incentive-disputes.store');
+        Route::get('incentive-disputes/{disputeId}', [IncentiveDisputeController::class, 'show'])
+            ->whereNumber('disputeId')->name('api.v1.stores.incentive-disputes.show');
+        Route::post('incentive-disputes/{disputeId}/attachments', [IncentiveDisputeController::class, 'storeAttachments'])
+            ->whereNumber('disputeId')->middleware('throttle:api-upload')->name('api.v1.stores.incentive-disputes.attachments.store');
     })->where('storeId', '[A-Za-z0-9._-]+');
 
     /*
@@ -388,6 +409,20 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
         ->name('api.v1.lessons.progress.store');
     Route::post('lessons/{lessonId}/quiz-attempts', [QuizAttemptController::class, 'store'])
         ->whereNumber('lessonId')->name('api.v1.lessons.quiz-attempts.store');
+
+    /*
+     | Incentives: coverages. The person who WENT AND COVERED records it; the
+     | Data service (LC_PIZZA_DATA) gets each one over NATS for the monthly KPI.
+     | NOT under stores/{storeId}: the coverer usually holds no role at the
+     | absent person's store. The people and month lists are copies from Data
+     | (data.v1.incentive.*). `mine` is declared before {coverageId}.
+     */
+    Route::get('incentive-people', [IncentiveCoverageController::class, 'people'])->name('api.v1.incentive-people.index');
+    Route::get('incentive-coverages/mine', [IncentiveCoverageController::class, 'mine'])->name('api.v1.incentive-coverages.mine');
+    Route::get('incentive-coverages', [IncentiveCoverageController::class, 'index'])->name('api.v1.incentive-coverages.index');
+    Route::post('incentive-coverages', [IncentiveCoverageController::class, 'store'])->name('api.v1.incentive-coverages.store');
+    Route::delete('incentive-coverages/{coverageId}', [IncentiveCoverageController::class, 'destroy'])
+        ->whereNumber('coverageId')->name('api.v1.incentive-coverages.destroy');
 });
 
 /*
