@@ -208,5 +208,36 @@ return [
         'notifications' => [
             'enabled' => (bool) env('TOOLBOX_COURSE_NOTIFICATIONS_ENABLED', true),
         ],
+
+        /*
+         | Lower qualities from the transcoding server (the old courses
+         | system's VPS). Off by default: with it off a new video simply has
+         | no qualities and plays its original, as before.
+         |
+         | The server must reach this app from outside (it downloads the
+         | original and POSTs its callback here), so it cannot work against a
+         | localhost Toolbox - the test page runs a stand-in for it.
+         */
+        'transcoding' => [
+            'enabled' => (bool) env('TOOLBOX_TRANSCODING_ENABLED', false),
+            'url' => rtrim((string) env('TOOLBOX_TRANSCODING_URL', ''), '/'),
+            'api_key' => (string) env('TOOLBOX_TRANSCODING_API_KEY', ''),
+            // OUR key on that server. Not the old system's `courses_project`:
+            // the server dedupes jobs per (project_key, video_id).
+            'project_key' => (string) env('TOOLBOX_TRANSCODING_PROJECT_KEY', 'toolbox_courses'),
+            'qualities' => array_values(array_filter(array_map('trim', explode(',', (string) env('TOOLBOX_TRANSCODING_QUALITIES', '720p,480p,360p'))))),
+            // The address the server reaches THIS app at (to download the
+            // original and to POST its callback). Empty = APP_URL. Set it when
+            // the public address differs from APP_URL.
+            'public_url' => rtrim((string) env('TOOLBOX_TRANSCODING_PUBLIC_URL', ''), '/'),
+            // How long the server's link to the original stays valid.
+            'source_url_hours' => (int) env('TOOLBOX_TRANSCODING_SOURCE_URL_HOURS', 4),
+            // No callback after this long → failed (courses:transcode-sweep), so the admin can retry.
+            'stuck_hours' => (int) env('TOOLBOX_TRANSCODING_STUCK_HOURS', 6),
+            'request_timeout_seconds' => 30,
+            'download_timeout_seconds' => 3600,
+            // The queue connection for the two transcoding jobs (null = the default one).
+            'queue_connection' => env('TOOLBOX_TRANSCODING_QUEUE'),
+        ],
     ],
 ];

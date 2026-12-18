@@ -19,28 +19,51 @@ use Illuminate\Support\Facades\URL;
  *
  * `u` is the user the link was made for. It is inside the signature, so it
  * cannot be changed, and it puts the viewer in the access logs.
+ *
+ * `q` (optional, also signed) picks a lower quality ("480p") made by the
+ * transcoding server; without it the original plays.
  */
 class CourseVideoStreamService
 {
     public const ROUTE = 'api.media.course-videos.show';
 
-    public function url(CourseVideo $video, int $userId): string
+    public function url(CourseVideo $video, int $userId, ?string $quality = null): string
     {
-        $relative = URL::temporarySignedRoute(
-            self::ROUTE,
-            now()->addMinutes((int) config('toolbox.courses.stream_url_minutes')),
-            ['videoId' => $video->id, 'u' => $userId],
-            absolute: false,
-        );
-
-        return url($relative);
+        return url($this->signedPath($video, $userId, $quality, (int) config('toolbox.courses.stream_url_minutes')));
     }
 
-    /** The file on disk, or null when it is gone. */
-    public function absolutePath(CourseVideo $video): ?string
+    /**
+     * The transcoding server's link to the ORIGINAL (`u` = 0: no user), on
+     * the address that server reaches this app at.
+     */
+    public function sourceUrl(CourseVideo $video, string $baseUrl, int $hours): string
+    {
+        return rtrim($baseUrl, '/').$this->signedPath($video, 0, null, $hours * 60);
+    }
+
+    /** The file on disk (the original, or one quality of it), or null when it is gone. */
+    public function absolutePath(CourseVideo $video, ?string $quality = null): ?string
     {
         $disk = Storage::disk((string) config('toolbox.courses.video_disk'));
 
-        return $disk->exists($video->path) ? $disk->path($video->path) : null;
+        $path = $video->path;
+        if ($quality !== null) {
+            $path = $video->qualities()->where('quality', $quality)->value('path');
+            if ($path === null) {
+                return null;
+            }
+        }
+
+        return $disk->exists($path) ? $disk->path($path) : null;
+    }
+
+    private function signedPath(CourseVideo $video, int $userId, ?string $quality, int $minutes): string
+    {
+        $params = ['videoId' => $video->id, 'u' => $userId];
+        if ($quality !== null) {
+            $params['q'] = $quality;
+        }
+
+        return URL::temporarySignedRoute(self::ROUTE, now()->addMinutes($minutes), $params, absolute: false);
     }
 }

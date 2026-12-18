@@ -10,6 +10,7 @@ use App\Models\LessonProgress;
 use App\Models\QuizOption;
 use App\Models\QuizQuestion;
 use App\Models\User;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -27,6 +28,7 @@ class CourseLearningQueryService
         private readonly LessonAccess $access,
         private readonly QuizService $quizzes,
         private readonly CourseVideoStreamService $streams,
+        private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
     /**
@@ -38,7 +40,7 @@ class CourseLearningQueryService
             ->where('user_id', $user->id)
             ->where('status', '!=', CourseEnrollmentStatus::Cancelled->value)
             ->whereHas('course', fn ($q) => $q->where('status', CourseStatus::Published->value))
-            ->with(['course' => fn ($q) => $q->withCount('lessons')])
+            ->with(['course' => fn ($q) => $q->with('courseType')->withCount('lessons')])
             ->get();
 
         [$done, $open] = $enrollments->partition(fn (CourseEnrollment $e) => $e->status === CourseEnrollmentStatus::Completed);
@@ -62,11 +64,11 @@ class CourseLearningQueryService
     public function show(User $user, int $courseId): array
     {
         $enrollment = $this->access->enrollmentFor($user, $courseId);
-        $enrollment->load(['course' => fn ($q) => $q->withCount('lessons')]);
+        $enrollment->load(['course' => fn ($q) => $q->with('courseType')->withCount('lessons')]);
 
         $lessons = CourseLesson::query()
             ->where('course_id', $courseId)
-            ->with(['video', 'questions.options'])
+            ->with(['video.qualities', 'questions.options'])
             ->orderBy('position')->orderBy('id')
             ->get();
 
@@ -103,6 +105,7 @@ class CourseLearningQueryService
                 'id' => $course->id,
                 'title' => $course->title,
                 'description' => $course->description,
+                'course_type' => $course->courseType?->present(),
                 'cover_url' => $course->cover_path
                     ? Storage::disk((string) config('toolbox.courses.cover_disk'))->url($course->cover_path)
                     : null,
@@ -152,6 +155,9 @@ class CourseLearningQueryService
             $data['video'] = [
                 'duration_seconds' => $lesson->video->duration_seconds,
                 'stream_url' => $this->streams->url($lesson->video, $user->id),
+                // Lower qualities for a slow connection, best first; [] until made.
+                // `stream_url` above stays the original ("Auto").
+                'qualities' => $this->transcoding->presentForPlayer($lesson->video, $user->id),
                 'stream_expires_at' => now()->addMinutes((int) config('toolbox.courses.stream_url_minutes'))->toIso8601String(),
                 'resume_at' => min($progress?->last_position ?? 0, $free ? PHP_INT_MAX : $max),
                 'max_position' => $max,

@@ -32,7 +32,7 @@ class CourseReportController extends Controller
         $people = $this->reports->people($course, $filters);
 
         return response()->json(['data' => [
-            'course' => ['id' => $course->id, 'title' => $course->title, 'status' => $course->status->value],
+            'course' => ['id' => $course->id, 'title' => $course->title, 'status' => $course->status->value, 'course_type' => $course->courseType?->present()],
             'summary' => $this->reports->summary($course, ($filters['store'] ?? null) ?: null),
             'people' => [
                 'data' => $people->items(),

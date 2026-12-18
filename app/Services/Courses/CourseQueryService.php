@@ -12,6 +12,7 @@ use App\Models\CourseLesson;
 use App\Models\QuizOption;
 use App\Models\QuizQuestion;
 use App\Models\User;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -30,10 +31,11 @@ class CourseQueryService
     public function __construct(
         private readonly CourseVideoUploadService $uploads,
         private readonly CourseVideoStreamService $streams,
+        private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
     /**
-     * @param  array{status?: ?string, search?: ?string, store?: ?string, per_page?: int}  $filters
+     * @param  array{status?: ?string, search?: ?string, store?: ?string, course_type_id?: ?int, per_page?: int}  $filters
      * @return LengthAwarePaginator<int, array<string, mixed>>
      */
     public function index(array $filters = []): LengthAwarePaginator
@@ -42,9 +44,10 @@ class CourseQueryService
         $store = ($filters['store'] ?? null) ?: null;
 
         $page = Course::query()
-            ->with('creator')
+            ->with(['creator', 'courseType'])
             ->withCount('lessons')
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->where('status', $s))
+            ->when($filters['course_type_id'] ?? null, fn (Builder $q, $t) => $q->where('course_type_id', (int) $t))
             ->when($filters['search'] ?? null, fn (Builder $q, string $s) => $q->where('title', 'like', '%'.addcslashes($s, '%_\\').'%'))
             // A store narrows the list to courses someone there is assigned to.
             ->when($store, fn (Builder $q, string $code) => $q->whereHas(
@@ -72,8 +75,9 @@ class CourseQueryService
     {
         $course->load([
             'creator',
+            'courseType',
             'lessons' => fn ($q) => $q
-                ->with(['video', 'questions.options'])
+                ->with(['video.qualities', 'questions.options'])
                 ->withExists(['progress as has_progress', 'attempts as has_attempts']),
             'assignments' => fn ($q) => $q->with(['assigner', 'targets'])->limit(50),
         ]);
@@ -101,6 +105,7 @@ class CourseQueryService
             'id' => $course->id,
             'title' => $course->title,
             'description' => $course->description,
+            'course_type' => $course->courseType?->present(),
             'cover_url' => $course->cover_path
                 ? Storage::disk((string) config('toolbox.courses.cover_disk'))->url($course->cover_path)
                 : null,
@@ -148,7 +153,7 @@ class CourseQueryService
                 'height' => $lesson->video->height,
                 // The admin previews it like a learner would - without the seek block.
                 'stream_url' => $this->streams->url($lesson->video, $viewer->id),
-            ] : null;
+            ] + $this->transcoding->presentForAdmin($lesson->video) : null;
         }
 
         if ($lesson->isQuiz()) {

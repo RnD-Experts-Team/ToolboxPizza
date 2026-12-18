@@ -175,6 +175,24 @@ class CourseException extends ToolboxException
         return new self('The uploaded video is not valid.', 'VIDEO_UPLOAD_INVALID', 422, ['reason' => $reason]);
     }
 
+    // ── Video qualities (transcoding) ──────────────────────────────────────
+
+    public static function transcodingDisabled(): self
+    {
+        return new self('Video qualities are turned off on this server.', 'TRANSCODING_DISABLED', 409);
+    }
+
+    public static function transcodeNoVideo(): self
+    {
+        return new self('This lesson has no video.', 'TRANSCODE_NO_VIDEO', 422);
+    }
+
+    /** Asked while a request is still waiting for the server (status: pending | processing). */
+    public static function transcodeRunning(string $status): self
+    {
+        return new self('The qualities of this video are still being made.', 'TRANSCODE_RUNNING', 409, ['status' => $status]);
+    }
+
     // ── Enrollment ─────────────────────────────────────────────────────────
 
     public static function enrollmentNotActive(): self

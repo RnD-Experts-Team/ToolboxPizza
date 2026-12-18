@@ -9,6 +9,7 @@ use App\Models\Course;
 use App\Models\CourseLesson;
 use App\Services\Courses\CourseQueryService;
 use App\Services\Courses\CourseService;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,6 +23,7 @@ class CourseLessonController extends Controller
     public function __construct(
         private readonly CourseService $courses,
         private readonly CourseQueryService $reader,
+        private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
     public function store(CourseLessonStoreRequest $request, int $courseId): JsonResponse
@@ -53,6 +55,18 @@ class CourseLessonController extends Controller
         return response()->noContent();
     }
 
+    /**
+     * Asks the transcoding server again for a video lesson's qualities (after
+     * `failed`, or to redo them). Refused while a request is still running.
+     */
+    public function transcode(Request $request, int $courseId, int $lessonId): JsonResponse
+    {
+        $lesson = $this->find($courseId, $lessonId);
+        $this->transcoding->retry($lesson);
+
+        return response()->json(['data' => $this->present($lesson, $request)], 202);
+    }
+
     private function find(int $courseId, int $lessonId): CourseLesson
     {
         return CourseLesson::query()->where('course_id', $courseId)->findOrFail($lessonId);
@@ -63,6 +77,6 @@ class CourseLessonController extends Controller
      */
     private function present(CourseLesson $lesson, Request $request): array
     {
-        return $this->reader->presentLesson($lesson->fresh(['video', 'questions.options']), $request->user());
+        return $this->reader->presentLesson($lesson->fresh(['video.qualities', 'questions.options']), $request->user());
     }
 }

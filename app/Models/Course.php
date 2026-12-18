@@ -17,6 +17,7 @@ class Course extends Model
     protected $fillable = [
         'title',
         'description',
+        'course_type_id',
         'cover_path',
         'status',
         'created_by',
@@ -59,6 +60,16 @@ class Course extends Model
     public function assignments(): HasMany
     {
         return $this->hasMany(CourseAssignment::class)->orderByDesc('id');
+    }
+
+    /**
+     * The course's type, even when that type was deleted later (it keeps its name).
+     *
+     * @return BelongsTo<CourseType, $this>
+     */
+    public function courseType(): BelongsTo
+    {
+        return $this->belongsTo(CourseType::class)->withTrashed();
     }
 
     /** @return BelongsTo<User, $this> */

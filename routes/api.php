@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\ReportDatasetController;
+use App\Http\Controllers\Api\TranscodeCallbackController;
 use App\Http\Controllers\Api\V1\BreakController;
 use App\Http\Controllers\Api\V1\BreakSettingController;
 use App\Http\Controllers\Api\V1\CalendarEventController;
@@ -14,6 +15,7 @@ use App\Http\Controllers\Api\V1\CourseLearningController;
 use App\Http\Controllers\Api\V1\CourseLessonController;
 use App\Http\Controllers\Api\V1\CourseMediaController;
 use App\Http\Controllers\Api\V1\CourseReportController;
+use App\Http\Controllers\Api\V1\CourseTypeController;
 use App\Http\Controllers\Api\V1\CourseVideoUploadController;
 use App\Http\Controllers\Api\V1\LessonProgressController;
 use App\Http\Controllers\Api\V1\QuizAttemptController;
@@ -332,6 +334,13 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
         ->whereUuid('uploadUuid')
         ->name('api.v1.media.video.uploads.destroy');
 
+    // The course "Type" list (Meeting, Training, …). Reading it: either
+    // permission (the list filter); changing it: `manage courses`.
+    Route::get('course-types', [CourseTypeController::class, 'index'])->name('api.v1.course-types.index');
+    Route::post('course-types', [CourseTypeController::class, 'store'])->name('api.v1.course-types.store');
+    Route::post('course-types/{id}', [CourseTypeController::class, 'update'])->whereNumber('id')->name('api.v1.course-types.update');
+    Route::delete('course-types/{id}', [CourseTypeController::class, 'destroy'])->whereNumber('id')->name('api.v1.course-types.destroy');
+
     // The builder. Updates are ONE partial POST each: a course's title,
     // description, cover, lesson order and status move (publish / archive /
     // restore) all travel on POST courses/{id}. Routes that take a file - a
@@ -349,6 +358,9 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
         ->whereNumber('courseId')->whereNumber('lessonId')->middleware('throttle:api-upload')->name('api.v1.courses.lessons.update');
     Route::delete('courses/{courseId}/lessons/{lessonId}', [CourseLessonController::class, 'destroy'])
         ->whereNumber('courseId')->whereNumber('lessonId')->name('api.v1.courses.lessons.destroy');
+    // Ask the transcoding server again for a video lesson's lower qualities.
+    Route::post('courses/{courseId}/lessons/{lessonId}/transcode', [CourseLessonController::class, 'transcode'])
+        ->whereNumber('courseId')->whereNumber('lessonId')->name('api.v1.courses.lessons.transcode');
 
     // Assigning. The audience pickers are one read (also the reports' person
     // search - pizzasys lets either permission in). `dry_run: true` on the
@@ -395,15 +407,27 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
 | Course video playback.
 |
 | Outside v1 and outside auth.token.store: a <video> tag cannot send the
-| bearer token. A time-limited signature made by GET my/courses/{id} protects
-| it instead (CourseVideoStreamService), signed on the path only so a proxy
-| that changes the host does not break it. Range requests answer 206.
+| bearer token. A time-limited signature made by GET course-learning/{id}
+| protects it instead (CourseVideoStreamService), signed on the path only so a
+| proxy that changes the host does not break it. Range requests answer 206.
+| `q` in the signed query picks a lower quality; the transcoding server
+| downloads the original through this same route.
 |--------------------------------------------------------------------------
 */
 Route::get('media/course-videos/{videoId}', [CourseMediaController::class, 'show'])
     ->whereNumber('videoId')
     ->middleware(['throttle:media', 'signed:relative'])
     ->name('api.media.course-videos.show');
+
+/*
+| The transcoding server's callback (outside v1 and auth.token.store: the
+| server has no user token). The 48-character secret in the path was made for
+| one request; the body must also carry our project key.
+*/
+Route::post('transcode/course-videos/{secret}', TranscodeCallbackController::class)
+    ->where('secret', '[A-Za-z0-9]{48}')
+    ->middleware('throttle:media')
+    ->name('api.transcode.course-videos.callback');
 
 /*
 |--------------------------------------------------------------------------

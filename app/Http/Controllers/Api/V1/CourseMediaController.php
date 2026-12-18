@@ -24,13 +24,16 @@ class CourseMediaController extends Controller
     public function show(Request $request, int $videoId): StreamedResponse|Response
     {
         $video = CourseVideo::query()->find($videoId);
-        $path = $video ? $this->streams->absolutePath($video) : null;
+        // `q` is inside the signature: a lower quality, or the original without it.
+        $quality = $request->query('q');
+        $quality = is_string($quality) && $quality !== '' ? $quality : null;
+        $path = $video ? $this->streams->absolutePath($video, $quality) : null;
 
         if ($path === null) {
             abort(404);
         }
 
-        return $this->streamWithRangeSupport($request, $path, $video->mime_type, (int) filesize($path), [
+        return $this->streamWithRangeSupport($request, $path, $quality === null ? $video->mime_type : 'video/mp4', (int) filesize($path), [
             // The link itself expires; the browser may keep what it fetched
             // for the session, but no shared cache may.
             'Cache-Control' => 'private, max-age=3600',

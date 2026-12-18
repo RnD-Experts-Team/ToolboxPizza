@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\CourseVideoTranscodeStatus;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
@@ -19,7 +21,16 @@ class CourseVideo extends Model
         'duration_seconds',
         'width',
         'height',
+        'transcode_status',
+        'transcode_token',
+        'transcode_secret_hash',
+        'transcode_requested_at',
+        'transcode_finished_at',
+        'transcode_error',
     ];
+
+    /** Never in any JSON: the hash of the callback secret. */
+    protected $hidden = ['transcode_secret_hash'];
 
     /**
      * @return array<string, string>
@@ -31,6 +42,9 @@ class CourseVideo extends Model
             'duration_seconds' => 'integer',
             'width' => 'integer',
             'height' => 'integer',
+            'transcode_status' => CourseVideoTranscodeStatus::class,
+            'transcode_requested_at' => 'datetime',
+            'transcode_finished_at' => 'datetime',
         ];
     }
 
@@ -43,5 +57,15 @@ class CourseVideo extends Model
     public function lesson(): HasOne
     {
         return $this->hasOne(CourseLesson::class, 'video_id')->withTrashed();
+    }
+
+    /**
+     * Its lower qualities, best first.
+     *
+     * @return HasMany<CourseVideoQuality, $this>
+     */
+    public function qualities(): HasMany
+    {
+        return $this->hasMany(CourseVideoQuality::class)->orderByRaw('CAST(quality AS UNSIGNED) DESC');
     }
 }

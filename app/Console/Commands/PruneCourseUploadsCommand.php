@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Models\CourseLesson;
 use App\Models\CourseVideo;
+use App\Models\CourseVideoQuality;
 use App\Services\Courses\CourseVideoUploadService;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -74,6 +76,8 @@ class PruneCourseUploadsCommand extends Command
 
         foreach ($unusedVideos as $video) {
             $videoDisk->delete($video->path);
+            // Its lower qualities go with it (the rows cascade).
+            $videoDisk->deleteDirectory(CourseVideoTranscodeService::ROOT.'/'.$video->id);
             $video->delete();
         }
 
@@ -134,7 +138,10 @@ class PruneCourseUploadsCommand extends Command
     private function orphanVideoFiles(string $diskName, int $horizon, array $liveUploadFiles): array
     {
         $disk = Storage::disk($diskName);
-        $known = CourseVideo::query()->pluck('path')->flip();
+        // Originals AND their lower qualities are known files.
+        $known = CourseVideo::query()->pluck('path')
+            ->merge(CourseVideoQuality::query()->pluck('path'))
+            ->flip();
         $chunkPrefix = CourseVideoUploadService::CHUNK_ROOT.'/';
 
         $orphans = [];

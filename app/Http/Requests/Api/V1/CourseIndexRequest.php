@@ -28,6 +28,7 @@ class CourseIndexRequest extends FormRequest
             // A store CODE ("03795-00001"): counts only that store's people,
             // and lists only courses assigned to someone there.
             'store' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'course_type_id' => ['sometimes', 'nullable', 'integer'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];
     }
