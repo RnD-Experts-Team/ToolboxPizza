@@ -23,6 +23,9 @@
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
+        <!-- Tests switch users behind one fake token, so each request asks the
+             fake pizzasys. The verify cache has its own tests (AuthVerifyCacheTest). -->
+        <env name="AUTH_SERVER_CACHE_TTL" value="0"/>
         <env name="DB_CONNECTION" value="sqlite"/>
         <env name="DB_DATABASE" value=":memory:"/>
         <env name="DB_URL" value=""/>
@@ -50,6 +53,7 @@
              TicketBroadcastTest flip them on for themselves. -->
         <env name="TOOLBOX_TICKET_NOTIFICATIONS_ENABLED" value="false"/>
         <env name="TOOLBOX_TICKET_REALTIME_ENABLED" value="false"/>
+        <env name="TOOLBOX_COURSE_NOTIFICATIONS_ENABLED" value="false"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
