@@ -49,6 +49,9 @@ class CourseReportExporter
 
         try {
             $writer->addRow($this->row([$course->title], new Style(fontBold: true, fontSize: 14)));
+            if ($course->courseType) {
+                $writer->addRow($this->row(['Type: '.$course->courseType->name]));
+            }
             $writer->addRow($this->row([
                 'Exported '.now('UTC')->format('Y-m-d H:i').' UTC'
                 .($filters['store'] ?? null ? ' · store '.$filters['store'] : '')

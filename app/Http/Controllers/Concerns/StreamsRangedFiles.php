@@ -20,9 +20,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *
  * Multi-range requests ("bytes=0-1,5-9") are served as their first range;
  * browsers' media players never send them.
+ *
+ * A ranged answer is capped at MAX_SLICE bytes. A <video> asks for
+ * "bytes=0-" and reads as slowly as the viewer's connection allows; served
+ * whole, that holds a PHP worker for the entire video. Capped, the worker is
+ * freed after each slice and the browser asks for the next one itself. A
+ * request without Range still gets the whole file (the transcoding server
+ * downloads the original that way). The loop also stops when the client has
+ * gone away.
  */
 trait StreamsRangedFiles
 {
+    private const MAX_SLICE = 4 * 1024 * 1024;
+
+    private const READ_CHUNK = 64 * 1024;
+
     protected function streamWithRangeSupport(
         Request $request,
         string $fullPath,
@@ -47,9 +59,13 @@ trait StreamsRangedFiles
                 return response('', 416, $headers + ['Content-Range' => "bytes */{$size}"]);
             }
 
-            [$start, $end] = $parsed;
-            $status = 206;
-            $headers['Content-Range'] = "bytes {$start}-{$end}/{$size}";
+            // false: a header to ignore (RFC 9110) - answered as without Range.
+            if ($parsed !== false) {
+                [$start, $end] = $parsed;
+                $end = min($end, $start + self::MAX_SLICE - 1);
+                $status = 206;
+                $headers['Content-Range'] = "bytes {$start}-{$end}/{$size}";
+            }
         }
 
         $headers['Content-Length'] = $size === 0 ? 0 : $end - $start + 1;
@@ -67,8 +83,8 @@ trait StreamsRangedFiles
             fseek($handle, $start);
             $remaining = $end - $start + 1;
 
-            while ($remaining > 0 && ! feof($handle)) {
-                $buffer = fread($handle, min(8192, $remaining));
+            while ($remaining > 0 && ! feof($handle) && ! connection_aborted()) {
+                $buffer = fread($handle, min(self::READ_CHUNK, $remaining));
                 if ($buffer === false || $buffer === '') {
                     break;
                 }
@@ -84,11 +100,13 @@ trait StreamsRangedFiles
 
     /**
      * "bytes=a-b", "bytes=a-" or "bytes=-n" → [start, end], clamped to the file.
-     * Null when the range cannot be satisfied or is not a byte range at all.
+     * Null when the range cannot be satisfied (start past the end of the file,
+     * or not a byte range at all); false when the header is invalid and to be
+     * ignored ("bytes=10-5": last before first, RFC 9110 section 14.1.2).
      *
-     * @return array{0: int, 1: int}|null
+     * @return array{0: int, 1: int}|false|null
      */
-    private function parseRange(string $header, int $size): ?array
+    private function parseRange(string $header, int $size): array|false|null
     {
         if ($size === 0 || ! preg_match('/^bytes=\s*(\d*)\s*-\s*(\d*)/i', trim($header), $m)) {
             return null;
@@ -108,8 +126,13 @@ trait StreamsRangedFiles
         }
 
         $start = (int) $first;
+
+        if ($last !== '' && (int) $last < $start) {
+            return false;
+        }
+
         $end = $last === '' ? $size - 1 : min((int) $last, $size - 1);
 
-        return ($start < $size && $start <= $end) ? [$start, $end] : null;
+        return $start < $size ? [$start, $end] : null;
     }
 }

@@ -87,6 +87,18 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(300)->by('target:'.self::tokenKey($request)),
         ]);
 
+        // Watch-progress reports. Normal play sends one every 30 s plus a few
+        // on pause/seek/end, so 2-4 a minute; a client looping on a bad
+        // connection would otherwise run at the poll rate straight into the
+        // enrollment row lock. Replaces `throttle:api` like a poll route, with
+        // the same per-IP ceiling. Real limits only, and the route attaches it
+        // with the framework's ThrottleRequests (not `throttle`): it blocks
+        // whether or not app.throttle_enforce is on.
+        RateLimiter::for('api-progress', fn (Request $request) => [
+            Limit::perMinute(20)->by(self::tokenKey($request)),
+            Limit::perMinute(5000)->by('ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('api-heavy', fn (Request $request) => [
             Limit::perMinute(60)->by(self::tokenKey($request)),
             Limit::perMinute(20)->by('target:m:'.self::tokenKey($request)),

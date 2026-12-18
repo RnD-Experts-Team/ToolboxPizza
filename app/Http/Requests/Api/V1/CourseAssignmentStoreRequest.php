@@ -40,6 +40,9 @@ class CourseAssignmentStoreRequest extends FormRequest
             // UTC, like the rest of Toolbox. Today is allowed: "finish today".
             'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
 
+            // Whether the newly enrolled people get the course as an announcement. Default true.
+            'announce' => ['sometimes', 'boolean'],
+
             'dry_run' => ['sometimes', 'boolean'],
         ];
     }

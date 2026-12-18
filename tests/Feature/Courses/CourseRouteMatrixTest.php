@@ -31,6 +31,11 @@ class CourseRouteMatrixTest extends TestCase
         'POST api/v1/courses/{courseId}/lessons' => 'manage courses',
         'POST api/v1/courses/{courseId}/lessons/{lessonId}' => 'manage courses',
         'DELETE api/v1/courses/{courseId}/lessons/{lessonId}' => 'manage courses',
+        'POST api/v1/courses/{courseId}/lessons/{lessonId}/transcode' => 'manage courses',
+        'GET api/v1/course-types' => 'manage courses | view course reports',
+        'POST api/v1/course-types' => 'manage courses',
+        'POST api/v1/course-types/{id}' => 'manage courses',
+        'DELETE api/v1/course-types/{id}' => 'manage courses',
         'POST api/v1/media/video/uploads' => 'manage courses',
         'POST api/v1/media/video/uploads/{uploadUuid}/chunks/{chunkIndex}' => 'manage courses',
         'DELETE api/v1/media/video/uploads/{uploadUuid}' => 'manage courses',
@@ -47,6 +52,8 @@ class CourseRouteMatrixTest extends TestCase
         'POST api/v1/lessons/{lessonId}/progress' => null,
         'POST api/v1/lessons/{lessonId}/quiz-attempts' => null,
         'GET api/media/course-videos/{videoId}' => 'signed URL',
+        // The transcoding server's callback: the secret in its URL + our project key.
+        'POST api/transcode/course-videos/{secret}' => 'callback secret',
     ];
 
     /**
@@ -57,7 +64,7 @@ class CourseRouteMatrixTest extends TestCase
         $routes = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
             $uri = $route->uri();
-            if (! preg_match('#^api/(v1/(courses|course-|lessons/|media/video/)|media/course-videos)#', $uri)) {
+            if (! preg_match('#^api/(v1/(courses|course-|lessons/|media/video/)|media/course-videos|transcode/course-videos)#', $uri)) {
                 continue;
             }
             foreach (array_diff($route->methods(), ['HEAD']) as $method) {
@@ -68,7 +75,7 @@ class CourseRouteMatrixTest extends TestCase
         return $routes;
     }
 
-    public function test_exactly_the_23_approved_endpoints_exist(): void
+    public function test_exactly_the_29_approved_endpoints_exist(): void
     {
         $actual = array_keys($this->courseRoutes());
         sort($actual);
@@ -76,7 +83,7 @@ class CourseRouteMatrixTest extends TestCase
         sort($expected);
 
         $this->assertSame($expected, $actual);
-        $this->assertCount(23, $actual);
+        $this->assertCount(29, $actual);
     }
 
     public function test_every_route_asks_pizzasys_except_the_signed_stream(): void
@@ -87,6 +94,8 @@ class CourseRouteMatrixTest extends TestCase
             if (self::MATRIX[$key] === 'signed URL') {
                 $this->assertNotContains('auth.token.store', $middleware, $key);
                 $this->assertContains('signed:relative', $middleware, $key);
+            } elseif (self::MATRIX[$key] === 'callback secret') {
+                $this->assertNotContains('auth.token.store', $middleware, $key);
             } else {
                 $this->assertContains('auth.token.store', $middleware, $key);
             }
@@ -102,7 +111,7 @@ class CourseRouteMatrixTest extends TestCase
         $this->tokenAuthorized = false;
 
         foreach (array_keys(self::MATRIX) as $key) {
-            if (self::MATRIX[$key] === 'signed URL') {
+            if (in_array(self::MATRIX[$key], ['signed URL', 'callback secret'], true)) {
                 continue;
             }
             [$method, $uri] = explode(' ', $key, 2);

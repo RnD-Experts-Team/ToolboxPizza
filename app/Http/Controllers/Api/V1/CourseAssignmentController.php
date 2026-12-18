@@ -47,8 +47,9 @@ class CourseAssignmentController extends Controller
         $result = $this->assignments->assign(
             Course::query()->findOrFail($courseId),
             $request->user(),
-            $request->safe()->except('dry_run'),
+            $request->safe()->except(['dry_run', 'announce']),
             $dryRun,
+            $request->boolean('announce', true),
         );
 
         return response()->json(['data' => $result + ['dry_run' => $dryRun]], $dryRun ? 200 : 201);

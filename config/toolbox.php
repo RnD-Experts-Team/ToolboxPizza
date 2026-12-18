@@ -184,6 +184,27 @@ return [
         // needed. Set it to 1 where nginx keeps its 1 MB client_max_body_size.
         'chunk_size_mb' => (int) env('TOOLBOX_COURSES_CHUNK_SIZE_MB', 5),
 
+        // Let nginx send the video bytes (X-Accel-Redirect) instead of PHP: set
+        // this to the internal location below, e.g. /_course_videos. Empty =
+        // PHP streams the file itself (dev, tests, safe fallback).
+        //
+        // # Toolbox storage mounted read-only into nginx, e.g. /srv/toolbox-storage = <toolbox>/storage/app/private
+        // location /_course_videos/ {
+        //     internal;
+        //     alias /srv/toolbox-storage/;
+        //     sendfile on;
+        //     tcp_nopush on;
+        //     aio threads;
+        //     # Fair share of the upload: a fast viewer gets its first 2 MB at
+        //     # full speed, then 4 Mbit/s - above 720p's 2.6 - so one fast
+        //     # connection buffering ahead cannot starve everyone else.
+        //     limit_rate_after 2m;
+        //     limit_rate 512k;
+        //     open_file_cache max=1000 inactive=60s;
+        //     add_header Cache-Control "private, max-age=3600" always;
+        // }
+        'video_accel_prefix' => env('TOOLBOX_COURSES_VIDEO_ACCEL_PREFIX', ''),
+
         // How long a signed stream URL stays valid.
         'stream_url_minutes' => (int) env('TOOLBOX_COURSES_STREAM_URL_MINUTES', 240),
 
@@ -202,11 +223,29 @@ return [
         // The "due soon" reminder goes out this many days before the due date.
         'reminder_days_before' => (int) env('TOOLBOX_COURSES_REMINDER_DAYS_BEFORE', 2),
 
-        // Where a notification sends the learner in b-dashboard-pizza.
-        'action_url' => env('TOOLBOX_COURSES_ACTION_URL', '/toolbox/courses'),
+        // Where an announcement or a reminder sends the learner in b-dashboard-pizza:
+        // this path + '/' + the course id.
+        'action_url' => env('TOOLBOX_COURSES_ACTION_URL', '/dashboard/courses'),
 
         'notifications' => [
             'enabled' => (bool) env('TOOLBOX_COURSE_NOTIFICATIONS_ENABLED', true),
+        ],
+
+        /*
+         | Lower qualities (360p / 480p / 720p) from the transcoding server
+         | (videotranscoding.rdexperts.tech). On when the url and the api key
+         | are both set; off, a new video simply plays its original.
+         |
+         | The server must reach this app from outside (it downloads the
+         | original and POSTs its callback to APP_URL), so it cannot work
+         | against a localhost Toolbox. Its two jobs run on the `long` queue
+         | connection (config/queue.php), which needs its own worker.
+         */
+        'transcoding' => [
+            'url' => (string) env('TOOLBOX_TRANSCODING_URL', ''),
+            'api_key' => (string) env('TOOLBOX_TRANSCODING_API_KEY', ''),
+            // OUR key on that server. The server keeps jobs per (project_key, video_id).
+            'project_key' => (string) (env('TOOLBOX_TRANSCODING_PROJECT_KEY') ?: 'toolbox_courses'),
         ],
     ],
 ];

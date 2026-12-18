@@ -9,9 +9,11 @@ use App\Models\CourseAssignment;
 use App\Models\CourseAssignmentTarget;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
+use App\Models\CourseVideo;
 use App\Models\QuizOption;
 use App\Models\QuizQuestion;
 use App\Models\User;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -29,11 +31,11 @@ class CourseQueryService
 {
     public function __construct(
         private readonly CourseVideoUploadService $uploads,
-        private readonly CourseVideoStreamService $streams,
+        private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
     /**
-     * @param  array{status?: ?string, search?: ?string, store?: ?string, per_page?: int}  $filters
+     * @param  array{status?: ?string, search?: ?string, store?: ?string, course_type_id?: ?int, per_page?: int}  $filters
      * @return LengthAwarePaginator<int, array<string, mixed>>
      */
     public function index(array $filters = []): LengthAwarePaginator
@@ -42,9 +44,10 @@ class CourseQueryService
         $store = ($filters['store'] ?? null) ?: null;
 
         $page = Course::query()
-            ->with('creator')
+            ->with(['creator', 'courseType'])
             ->withCount('lessons')
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->where('status', $s))
+            ->when($filters['course_type_id'] ?? null, fn (Builder $q, $t) => $q->where('course_type_id', (int) $t))
             ->when($filters['search'] ?? null, fn (Builder $q, string $s) => $q->where('title', 'like', '%'.addcslashes($s, '%_\\').'%'))
             // A store narrows the list to courses someone there is assigned to.
             ->when($store, fn (Builder $q, string $code) => $q->whereHas(
@@ -72,8 +75,9 @@ class CourseQueryService
     {
         $course->load([
             'creator',
+            'courseType',
             'lessons' => fn ($q) => $q
-                ->with(['video', 'questions.options'])
+                ->with(['video.qualities', 'questions.options'])
                 ->withExists(['progress as has_progress', 'attempts as has_attempts']),
             'assignments' => fn ($q) => $q->with(['assigner', 'targets'])->limit(50),
         ]);
@@ -101,6 +105,7 @@ class CourseQueryService
             'id' => $course->id,
             'title' => $course->title,
             'description' => $course->description,
+            'course_type' => $course->courseType?->present(),
             'cover_url' => $course->cover_path
                 ? Storage::disk((string) config('toolbox.courses.cover_disk'))->url($course->cover_path)
                 : null,
@@ -139,16 +144,7 @@ class CourseQueryService
 
         if ($lesson->isVideo()) {
             $data['has_progress'] = (bool) ($lesson->has_progress ?? $lesson->progress()->exists());
-            $data['video'] = $lesson->video ? [
-                'id' => $lesson->video->id,
-                'file_name' => $lesson->video->file_name,
-                'size_bytes' => $lesson->video->size_bytes,
-                'duration_seconds' => $lesson->video->duration_seconds,
-                'width' => $lesson->video->width,
-                'height' => $lesson->video->height,
-                // The admin previews it like a learner would - without the seek block.
-                'stream_url' => $this->streams->url($lesson->video, $viewer->id),
-            ] : null;
+            $data['video'] = $lesson->video ? $this->presentVideo($lesson->video, $viewer) : null;
         }
 
         if ($lesson->isQuiz()) {
@@ -174,6 +170,24 @@ class CourseQueryService
         }
 
         return $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function presentVideo(CourseVideo $video, User $viewer): array
+    {
+        $transcoding = $this->transcoding->presentForAdmin($video, $viewer->id);
+
+        return [
+            'id' => $video->id,
+            'file_name' => $video->file_name,
+            'size_bytes' => $video->size_bytes,
+            'duration_seconds' => $video->duration_seconds,
+            'width' => $video->width,
+            'height' => $video->height,
+            // The admin previews it like a learner would - without the seek
+            // block. `stream_url` is the high level, as for the learner.
+            'stream_url' => end($transcoding['qualities'])['stream_url'],
+        ] + $transcoding;
     }
 
     /**

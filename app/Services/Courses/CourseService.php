@@ -9,10 +9,12 @@ use App\Exceptions\CourseException;
 use App\Jobs\RecalculateCourseEnrollmentsJob;
 use App\Models\Course;
 use App\Models\CourseLesson;
+use App\Models\CourseType;
 use App\Models\CourseVideo;
 use App\Models\LessonProgress;
 use App\Models\QuizAttempt;
 use App\Models\User;
+use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -38,21 +40,27 @@ use Throwable;
  */
 class CourseService
 {
-    public function __construct(private readonly CourseVideoUploadService $uploads) {}
+    public function __construct(
+        private readonly CourseVideoUploadService $uploads,
+        private readonly CourseVideoTranscodeService $transcoding,
+        private readonly CourseAnnouncementService $announcements,
+    ) {}
 
     // ── Course ─────────────────────────────────────────────────────────────
 
     /**
-     * @param  array{title: string, description?: ?string}  $data
+     * @param  array{title: string, description?: ?string, course_type_id?: ?int}  $data
      */
     public function create(User $by, array $data, ?UploadedFile $cover = null): Course
     {
+        $typeId = $this->pickType($data['course_type_id'] ?? null, null);
         $coverPath = $cover ? $this->storeCover($cover) : null;
 
         try {
             return Course::query()->create([
                 'title' => $data['title'],
                 'description' => $data['description'] ?? null,
+                'course_type_id' => $typeId,
                 'cover_path' => $coverPath,
                 'status' => CourseStatus::Draft,
                 'created_by' => $by->id,
@@ -74,7 +82,7 @@ class CourseService
     public function update(Course $course, array $data, ?UploadedFile $cover = null): Course
     {
         $target = isset($data['status']) ? CourseStatus::from($data['status']) : null;
-        $edits = array_intersect_key($data, array_flip(['title', 'description', 'lesson_order', 'remove_cover'])) !== [] || $cover !== null;
+        $edits = array_intersect_key($data, array_flip(['title', 'description', 'course_type_id', 'lesson_order', 'remove_cover'])) !== [] || $cover !== null;
 
         $newCover = $cover ? $this->storeCover($cover) : null;
         $oldCover = null;
@@ -94,6 +102,9 @@ class CourseService
                 }
                 if (array_key_exists('description', $data)) {
                     $course->description = $data['description'];
+                }
+                if (array_key_exists('course_type_id', $data)) {
+                    $course->course_type_id = $this->pickType($data['course_type_id'], $course->course_type_id);
                 }
                 if ($newCover !== null) {
                     $oldCover = $course->cover_path;
@@ -122,6 +133,11 @@ class CourseService
                 // Touch even when only the lesson order changed: the list sorts on it.
                 $course->updated_at = now();
                 $course->save();
+
+                // What the assigned people's announcement says (in the same transaction, via the outbox).
+                if ($course->wasChanged(['title', 'description', 'course_type_id', 'status'])) {
+                    $this->announcements->refresh($course);
+                }
 
                 return $course;
             });
@@ -436,7 +452,7 @@ class CourseService
      */
     private function createVideoRow(AssembledVideo $file, array $upload): CourseVideo
     {
-        return CourseVideo::query()->create([
+        $video = CourseVideo::query()->create([
             'path' => $file->path,
             'file_name' => (string) $upload['file_name'],
             'mime_type' => $file->mimeType,
@@ -445,6 +461,11 @@ class CourseService
             'width' => $upload['width'] ?? null,
             'height' => $upload['height'] ?? null,
         ]);
+
+        // Lower qualities from the transcoding server, sent after commit (no-op when off).
+        $this->transcoding->queue($video);
+
+        return $video;
     }
 
     private function assertVideoNotStarted(CourseLesson $lesson): void
@@ -536,6 +557,28 @@ class CourseService
                 $row->options()->create($option + ['position' => $o + 1]);
             }
         }
+    }
+
+    /**
+     * The type a course may get: none, a live type, or the deleted type it
+     * already has (a form that posts every field keeps it). A deleted type
+     * cannot be newly picked.
+     */
+    private function pickType(mixed $id, ?int $current): ?int
+    {
+        if ($id === null || $id === '') {
+            return null;
+        }
+        $id = (int) $id;
+        if ($id === $current) {
+            return $id;
+        }
+        $type = CourseType::withTrashed()->find($id);
+        if (! $type || $type->trashed()) {
+            throw ValidationException::withMessages(['course_type_id' => 'This type was deleted. Pick another one.']);
+        }
+
+        return $id;
     }
 
     private function storeCover(UploadedFile $cover): string

@@ -203,7 +203,7 @@ class CourseReportQueryService
         $row = $this->presentRow($enrollment->setAttribute('user_name', $enrollment->user?->name)->setAttribute('user_email', $enrollment->user?->email));
 
         return [
-            'course' => ['id' => $course->id, 'title' => $course->title, 'status' => $course->status->value],
+            'course' => ['id' => $course->id, 'title' => $course->title, 'status' => $course->status->value, 'course_type' => $course->courseType?->present()],
             'enrollment' => $row + ['cancelled_at' => $enrollment->cancelled_at?->toIso8601String()],
             'lessons' => $lessons->map(function (CourseLesson $lesson) use ($progress, $attempts) {
                 $p = $progress->get($lesson->id);
@@ -265,14 +265,14 @@ class CourseReportQueryService
 
         $enrollments = CourseEnrollment::query()
             ->where('user_id', $userId)
-            ->with('course:id,title,status')
+            ->with(['course:id,title,status,course_type_id', 'course.courseType'])
             ->orderByDesc('id')
             ->get();
 
         return [
             'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email],
             'courses' => $enrollments->map(fn (CourseEnrollment $e) => [
-                'course' => ['id' => $e->course->id, 'title' => $e->course->title, 'status' => $e->course->status->value],
+                'course' => ['id' => $e->course->id, 'title' => $e->course->title, 'status' => $e->course->status->value, 'course_type' => $e->course->courseType?->present()],
                 'enrollment_id' => $e->id,
                 'status' => $e->status->value,
                 'is_overdue' => $e->isOverdue(),

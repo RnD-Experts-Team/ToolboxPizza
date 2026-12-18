@@ -23,7 +23,20 @@ class CourseStoreRequest extends FormRequest
             'title' => ['required', 'string', 'max:200'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'cover' => self::coverRules(),
+            'course_type_id' => self::courseTypeRules(),
         ];
+    }
+
+    /**
+     * Shared with CourseUpdateRequest. Optional; null clears it. A deleted
+     * type can only be kept, not newly picked (checked in CourseService, so a
+     * form that posts every field does not fail on a course's old type).
+     *
+     * @return array<int, mixed>
+     */
+    public static function courseTypeRules(): array
+    {
+        return ['sometimes', 'nullable', 'integer', 'exists:course_types,id'];
     }
 
     /**

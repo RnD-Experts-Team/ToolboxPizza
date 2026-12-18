@@ -29,6 +29,7 @@ class CourseUpdateRequest extends FormRequest
             'title' => ['sometimes', 'required', 'string', 'max:200'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'cover' => CourseStoreRequest::coverRules(),
+            'course_type_id' => CourseStoreRequest::courseTypeRules(),
             // Ignored when a new `cover` is sent in the same request.
             'remove_cover' => ['sometimes', 'boolean'],
             'status' => ['sometimes', Rule::enum(CourseStatus::class)],

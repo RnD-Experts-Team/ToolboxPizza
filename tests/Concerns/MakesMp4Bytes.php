@@ -33,9 +33,10 @@ trait MakesMp4Bytes
         int $chunks = 3,
         int $durationSeconds = 312,
         string $fileName = 'how-to-stretch-dough.mp4',
+        ?int $height = 1080,
     ): string {
         $uploads = app(CourseVideoUploadService::class);
-        $uuid = $uploads->start($userId, $chunks, $size, $fileName, $durationSeconds, 1920, 1080)['upload_uuid'];
+        $uuid = $uploads->start($userId, $chunks, $size, $fileName, $durationSeconds, 1920, $height)['upload_uuid'];
 
         foreach (str_split($this->mp4Bytes($size), (int) ceil($size / $chunks)) as $i => $part) {
             $uploads->storeChunk($userId, $uuid, $i, UploadedFile::fake()->createWithContent("{$i}.part", $part));

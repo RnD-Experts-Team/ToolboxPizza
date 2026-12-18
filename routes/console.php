@@ -24,6 +24,9 @@ Schedule::command('courses:prune-uploads')->dailyAt('07:30')->withoutOverlapping
 // prunes. Rows are claimed under lock, so an overlapping run sends nothing twice.
 Schedule::command('courses:send-reminders')->dailyAt('08:00')->withoutOverlapping()->onOneServer();
 
+// Videos the transcoding server never answered for → failed (the admin can retry).
+Schedule::command('courses:transcode-sweep')->hourly()->withoutOverlapping()->onOneServer();
+
 // Safety net for the transactional outbox: PublishOutboxEventJob is the primary
 // path, this sweeps up anything the queue lost or never published.
 Schedule::command('outbox:publish-pending')->everyFiveMinutes()->withoutOverlapping();

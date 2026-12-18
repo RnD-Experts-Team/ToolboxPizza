@@ -7,7 +7,6 @@ use App\Services\AuthServerClient;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 class AuthTokenStoreScopeMiddleware
@@ -34,10 +33,6 @@ class AuthTokenStoreScopeMiddleware
 
         // 3) Build store_context EXACTLY as TokenVerifyController expects
         $storeContext = $this->buildStoreContext($request);
-
-        // // 4) Redis cache: key includes token+route+method+store_context signature
-        // $cache = Cache::store('redis');
-        // $cacheKey = $this->verifyCacheKey($serviceName, $userToken, $request, $storeContext);
 
         $verify = app(AuthServerClient::class)->verify(
             $userToken,
@@ -248,19 +243,5 @@ class AuthTokenStoreScopeMiddleware
         }
         unset($v);
         ksort($arr);
-    }
-
-    private function verifyCacheKey(string $serviceName, string $userToken, Request $request, array $storeContext): string
-    {
-        $tokenHash = hash('sha256', $userToken);
-
-        $method = strtoupper((string) $request->method());
-        $path = '/'.ltrim((string) $request->path(), '/');
-        $routeName = (string) ($request->route()?->getName() ?? '');
-
-        $ctxJson = json_encode($storeContext, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';
-        $ctxSig = hash('sha256', $ctxJson);
-
-        return 'toolbox:authz:verify:'.hash('sha256', $serviceName.'|'.$tokenHash.'|'.$method.'|'.$path.'|'.$routeName.'|'.$ctxSig);
     }
 }

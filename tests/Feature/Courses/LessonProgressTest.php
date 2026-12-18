@@ -8,7 +8,13 @@ use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\LessonProgress;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\BuildsCourseWorld;
@@ -303,11 +309,82 @@ class LessonProgressTest extends TestCase
         $this->report([[30, 10], [5, 5]], 0)->assertOk()->assertJsonPath('data.percent', 0);
     }
 
-    public function test_progress_runs_on_the_poll_limit_not_the_general_one(): void
+    public function test_progress_runs_on_its_own_tight_limit_not_the_general_one(): void
     {
         $route = Route::getRoutes()->getByName('api.v1.lessons.progress.store');
 
-        $this->assertContains('throttle:api-poll', $route->gatherMiddleware());
+        // The framework throttle, not the observe-only `throttle` alias.
+        $this->assertContains(ThrottleRequests::class.':api-progress', $route->gatherMiddleware());
+        $this->assertNotContains('throttle:api-progress', $route->gatherMiddleware());
+        $this->assertNotContains('throttle:api-poll', $route->gatherMiddleware());
         $this->assertContains('throttle:api', $route->excludedMiddleware());
+    }
+
+    public function test_the_progress_limit_is_20_a_minute_and_5000_per_ip_with_no_target(): void
+    {
+        $limits = collect(RateLimiter::limiter('api-progress')(
+            Request::create('/x', 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer 1|test-token'])
+        ));
+
+        $this->assertSame([20, 5000], $limits->pluck('maxAttempts')->all());
+        // A `target:` key would not be enforced by the framework throttle.
+        $this->assertSame([], $limits->filter(fn (Limit $l) => str_starts_with($l->key, 'target:'))->all());
+    }
+
+    public function test_a_flood_of_reports_is_429_before_it_reaches_pizzasys_even_with_throttle_enforce_off(): void
+    {
+        config(['app.throttle_enforce' => false]);
+
+        foreach (range(1, 20) as $_) {
+            $this->report([], 0)->assertOk();
+        }
+        $sent = count(Http::recorded());
+
+        $this->report([], 0)->assertStatus(429)->assertHeader('Retry-After');
+
+        // The throttled report never called the auth server.
+        $this->assertCount($sent, Http::recorded());
+    }
+
+    public function test_a_report_while_another_is_running_is_429_and_never_waits(): void
+    {
+        $lock = Cache::lock("course-progress:{$this->authUser->id}:{$this->video->id}", 15);
+        $this->assertTrue($lock->get());
+
+        $this->report([], 0)
+            ->assertStatus(429)
+            ->assertHeader('Retry-After', '5')
+            ->assertJsonStructure(['message']);
+
+        $this->assertSame(0, $this->row_count());
+
+        $lock->release();
+
+        $this->report([], 0)->assertOk();
+    }
+
+    public function test_a_cache_that_is_down_skips_the_lock_and_the_report_still_goes_through(): void
+    {
+        $lock = \Mockery::mock(\Illuminate\Contracts\Cache\Lock::class);
+        $lock->shouldReceive('get')->andThrow(new \RuntimeException('redis down'));
+        $lock->shouldNotReceive('release');
+        Cache::partialMock()->shouldReceive('lock')->andReturn($lock);
+
+        $this->report([], 0)->assertOk();
+        $this->assertSame(1, $this->row_count());
+    }
+
+    public function test_the_report_lock_is_released_even_when_the_report_is_refused(): void
+    {
+        $this->postJson('/api/v1/lessons/999999/progress', ['segments' => [], 'position' => 0], $this->headers())->assertNotFound();
+
+        // Not left held: a good report straight after is served.
+        $this->report([], 0)->assertOk();
+        $this->report([], 0)->assertOk();
+    }
+
+    private function row_count(): int
+    {
+        return LessonProgress::query()->where('enrollment_id', $this->enrollment->id)->count();
     }
 }
