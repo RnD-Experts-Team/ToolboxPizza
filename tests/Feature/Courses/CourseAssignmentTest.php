@@ -291,27 +291,7 @@ class CourseAssignmentTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_new_and_returning_people_are_notified_but_not_the_admin_or_the_already_assigned(): void
-    {
-        config(['toolbox.courses.notifications.enabled' => true]);
-        $newcomer = $this->staff(1, $this->downtown);
-        $returning = $this->staff(2, $this->downtown);
-        $this->enroll($returning, $this->course, CourseEnrollmentStatus::Cancelled);
-        $already = $this->staff(3, $this->downtown);
-        $this->enroll($already, $this->course, CourseEnrollmentStatus::InProgress);
-        $this->grantStore($this->trainer, $this->downtown);   // the admin is in the store too
-
-        $this->assign(['audience' => 'stores', 'stores' => [$this->downtown]])->assertCreated();
-
-        $sent = ToolboxOutboxEvent::query()->sole();
-        $users = $sent->payload['data']['users'];
-        $this->assertEqualsCanonicalizing([$newcomer->id, $returning->id], array_column($users, 'id'));
-        $this->assertSame('course_assigned', $users[0]['data']['type']);
-        $this->assertStringContainsString($this->course->title, $users[0]['data']['title']);
-        $this->assertSame("/toolbox/courses/{$this->course->id}", $users[0]['data']['action_url']);
-    }
-
-    public function test_notifications_go_out_five_hundred_people_per_envelope(): void
+    public function test_announcements_go_out_five_hundred_people_per_event(): void
     {
         config(['toolbox.courses.notifications.enabled' => true]);
         $now = now();

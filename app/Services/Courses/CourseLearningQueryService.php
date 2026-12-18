@@ -27,7 +27,6 @@ class CourseLearningQueryService
     public function __construct(
         private readonly LessonAccess $access,
         private readonly QuizService $quizzes,
-        private readonly CourseVideoStreamService $streams,
         private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
@@ -152,12 +151,13 @@ class CourseLearningQueryService
         if ($lesson->isVideo() && $lesson->video) {
             $max = $progress?->max_position ?? 0;
 
+            // Low to high; `high` is always there. `stream_url` is the high one.
+            $qualities = $this->transcoding->presentQualities($lesson->video, $user->id);
+
             $data['video'] = [
                 'duration_seconds' => $lesson->video->duration_seconds,
-                'stream_url' => $this->streams->url($lesson->video, $user->id),
-                // Lower qualities for a slow connection, best first; [] until made.
-                // `stream_url` above stays the original ("Auto").
-                'qualities' => $this->transcoding->presentForPlayer($lesson->video, $user->id),
+                'stream_url' => end($qualities)['stream_url'],
+                'qualities' => $qualities,
                 'stream_expires_at' => now()->addMinutes((int) config('toolbox.courses.stream_url_minutes'))->toIso8601String(),
                 'resume_at' => min($progress?->last_position ?? 0, $free ? PHP_INT_MAX : $max),
                 'max_position' => $max,

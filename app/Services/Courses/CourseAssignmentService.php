@@ -11,9 +11,7 @@ use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\LessonProgress;
 use App\Models\User;
-use App\Services\ToolboxEvents\ToolboxOutboxService;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -30,23 +28,23 @@ use Illuminate\Validation\ValidationException;
  */
 class CourseAssignmentService
 {
-    /** Rows per INSERT, and recipients per notification envelope. */
+    /** Rows per INSERT. */
     private const BATCH = 500;
 
     public function __construct(
         private readonly CourseAudienceResolver $audience,
         private readonly EnrollmentProgressService $progress,
-        private readonly ToolboxOutboxService $outbox,
+        private readonly CourseAnnouncementService $announcements,
     ) {}
 
     /**
      * With $dryRun nothing is written: the counts are the preview the admin
-     * sees before confirming.
+     * sees before confirming. With $announce false nobody is announced the course.
      *
      * @param  array{audience: string, user_ids?: array<int, int>, stores?: array<int, string>, roles?: array<int, string>, due_date: string}  $data
      * @return array{assignment_id: ?int, reaches: int, new: int, already: int, reactivate: int}
      */
-    public function assign(Course $course, User $by, array $data, bool $dryRun = false): array
+    public function assign(Course $course, User $by, array $data, bool $dryRun = false, bool $announce = true): array
     {
         $this->assertPublished($course);
 
@@ -66,7 +64,7 @@ class CourseAssignmentService
             throw ValidationException::withMessages(['audience' => 'Nobody matches this choice.']);
         }
 
-        return DB::transaction(function () use ($course, $by, $data, $audience, $people) {
+        return DB::transaction(function () use ($course, $by, $data, $audience, $people, $announce) {
             $course = Course::query()->lockForUpdate()->findOrFail($course->id);
             $this->assertPublished($course);
 
@@ -93,7 +91,12 @@ class CourseAssignmentService
             $this->insertNew($course, $assignment, $plan['new'], $people, $dueDate);
             $this->reactivate($assignment, $plan['reactivate'], $people, $dueDate);
 
-            $this->notifyAssigned($course, $by, [...$plan['new'], ...$plan['reactivate']], $dueDate);
+            // Written inside the transaction, so a rolled-back assignment never
+            // announces anything. An admin who assigned the course to themselves
+            // is a learner then, and is announced to like anyone else.
+            if ($announce) {
+                $this->announcements->upsert($course, [...$plan['new'], ...$plan['reactivate']]);
+            }
 
             return ['assignment_id' => $assignment->id] + $plan['counts'];
         });
@@ -148,18 +151,20 @@ class CourseAssignmentService
                 throw CourseException::enrollmentNotActive();
             }
 
-            if ($enrollment->status === CourseEnrollmentStatus::NotStarted
-                && ! LessonProgress::query()->where('enrollment_id', $enrollment->id)->exists()) {
-                $enrollment->delete();
+            $deleted = $enrollment->status === CourseEnrollmentStatus::NotStarted
+                && ! LessonProgress::query()->where('enrollment_id', $enrollment->id)->exists();
 
-                return 'deleted';
+            if ($deleted) {
+                $enrollment->delete();
+            } else {
+                $enrollment->status = CourseEnrollmentStatus::Cancelled;
+                $enrollment->cancelled_at = now();
+                $enrollment->save();
             }
 
-            $enrollment->status = CourseEnrollmentStatus::Cancelled;
-            $enrollment->cancelled_at = now();
-            $enrollment->save();
+            $this->announcements->removeRecipients(Course::query()->findOrFail($enrollment->course_id), [(int) $enrollment->user_id]);
 
-            return 'cancelled';
+            return $deleted ? 'deleted' : 'cancelled';
         });
     }
 
@@ -300,31 +305,6 @@ class CourseAssignmentService
                     $enrollment->save();
                 }
             }
-        }
-    }
-
-    /**
-     * Written to the outbox inside the transaction, so a rolled-back
-     * assignment never notifies anyone. The admin is not told about their own
-     * action (house rule, as in tickets).
-     *
-     * @param  array<int, int>  $userIds
-     */
-    private function notifyAssigned(Course $course, User $by, array $userIds, string $dueDate): void
-    {
-        if (! config('toolbox.courses.notifications.enabled')) {
-            return;
-        }
-
-        $recipients = array_values(array_filter($userIds, fn (int $id) => $id !== (int) $by->id));
-
-        foreach (array_chunk($recipients, self::BATCH) as $chunk) {
-            $this->outbox->notify($chunk, [
-                'type' => 'course_assigned',
-                'title' => 'New course: '.Str::limit($course->title, 80),
-                'body' => sprintf('Due %s. Open it from My courses.', \Carbon\CarbonImmutable::parse($dueDate)->format('M j, Y')),
-                'action_url' => rtrim((string) config('toolbox.courses.action_url'), '/').'/'.$course->id,
-            ]);
         }
     }
 

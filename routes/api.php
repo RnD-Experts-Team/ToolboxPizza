@@ -390,13 +390,18 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     // `GET tickets` is the caller's inbox. A course not assigned to them, or a
     // lesson of one, is a 404. Progress and quiz attempts name only the lesson:
     // its course is its own. Progress is a poll-rate route (every 30 s of
-    // playback), so it REPLACES `throttle:api` with `api-poll`.
+    // playback, 2-4 a minute), so it REPLACES `throttle:api` with the much
+    // tighter `api-progress`. Throttles run before auth.token.store, so a
+    // throttled report costs no pizzasys call. Always enforced (framework
+    // ThrottleRequests, not the observe-only `throttle` alias): 20/min is 5x a
+    // normal player; it is the only server-side guard against old cached
+    // players, extra tabs and scripts.
     Route::get('course-learning', [CourseLearningController::class, 'index'])->name('api.v1.course-learning.index');
     Route::get('course-learning/{courseId}', [CourseLearningController::class, 'show'])
         ->whereNumber('courseId')->name('api.v1.course-learning.show');
     Route::post('lessons/{lessonId}/progress', [LessonProgressController::class, 'store'])
         ->whereNumber('lessonId')
-        ->withoutMiddleware('throttle:api')->middleware('throttle:api-poll')
+        ->withoutMiddleware('throttle:api')->middleware(\Illuminate\Routing\Middleware\ThrottleRequests::class.':api-progress')
         ->name('api.v1.lessons.progress.store');
     Route::post('lessons/{lessonId}/quiz-attempts', [QuizAttemptController::class, 'store'])
         ->whereNumber('lessonId')->name('api.v1.lessons.quiz-attempts.store');

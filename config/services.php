@@ -55,7 +55,8 @@ return [
         'retries' => (int) env('AUTH_SERVER_RETRIES', 1),
         'retry_ms' => (int) env('AUTH_SERVER_RETRY_MS', 100),
 
-        // Redis caching on client side
-        'cache_ttl' => (int) env('AUTH_SERVER_CACHE_TTL', 30),
+        // After pizzasys fails to answer, skip calling it for this long and
+        // answer "unavailable" straight away (AuthServerClient).
+        'cooldown_seconds' => (int) env('AUTH_SERVER_COOLDOWN_SECONDS', 5),
     ],
 ];

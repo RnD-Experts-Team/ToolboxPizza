@@ -21,12 +21,6 @@ class CourseVideo extends Model
         'duration_seconds',
         'width',
         'height',
-        'transcode_status',
-        'transcode_token',
-        'transcode_secret_hash',
-        'transcode_requested_at',
-        'transcode_finished_at',
-        'transcode_error',
     ];
 
     /** Never in any JSON: the hash of the callback secret. */

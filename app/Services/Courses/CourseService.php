@@ -43,6 +43,7 @@ class CourseService
     public function __construct(
         private readonly CourseVideoUploadService $uploads,
         private readonly CourseVideoTranscodeService $transcoding,
+        private readonly CourseAnnouncementService $announcements,
     ) {}
 
     // ── Course ─────────────────────────────────────────────────────────────
@@ -132,6 +133,11 @@ class CourseService
                 // Touch even when only the lesson order changed: the list sorts on it.
                 $course->updated_at = now();
                 $course->save();
+
+                // What the assigned people's announcement says (in the same transaction, via the outbox).
+                if ($course->wasChanged(['title', 'description', 'course_type_id', 'status'])) {
+                    $this->announcements->refresh($course);
+                }
 
                 return $course;
             });

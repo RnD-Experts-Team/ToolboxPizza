@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\CourseType;
+use App\Services\Courses\CourseAnnouncementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -24,6 +26,8 @@ use Illuminate\Validation\ValidationException;
  */
 class CourseTypeController extends Controller
 {
+    public function __construct(private readonly CourseAnnouncementService $announcements) {}
+
     public function index(): JsonResponse
     {
         return response()->json(['data' => CourseType::query()->orderBy('name')->get()->map(fn (CourseType $t) => $t->present())->all()]);
@@ -39,8 +43,12 @@ class CourseTypeController extends Controller
         }
         if ($same) {
             // A deleted type of that name comes back (its courses are named again by it).
-            $same->restore();
-            $same->update(['name' => $name]);
+            DB::transaction(function () use ($same, $name) {
+                $same->restore();
+                $same->update(['name' => $name]);
+                // The name may differ in case; its courses' announcements carry it.
+                $this->announcements->refreshType($same);
+            });
 
             return response()->json(['data' => $same->present()], 201);
         }
@@ -57,7 +65,11 @@ class CourseTypeController extends Controller
         if ($taken) {
             throw ValidationException::withMessages(['name' => 'Another type has this name.']);
         }
-        $type->update(['name' => $name]);
+        // The announcements of its courses carry the type's name.
+        DB::transaction(function () use ($type, $name) {
+            $type->update(['name' => $name]);
+            $this->announcements->refreshType($type);
+        });
 
         return response()->json(['data' => $type->present()]);
     }

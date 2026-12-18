@@ -9,6 +9,7 @@ use App\Models\CourseAssignment;
 use App\Models\CourseAssignmentTarget;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
+use App\Models\CourseVideo;
 use App\Models\QuizOption;
 use App\Models\QuizQuestion;
 use App\Models\User;
@@ -30,7 +31,6 @@ class CourseQueryService
 {
     public function __construct(
         private readonly CourseVideoUploadService $uploads,
-        private readonly CourseVideoStreamService $streams,
         private readonly CourseVideoTranscodeService $transcoding,
     ) {}
 
@@ -144,16 +144,7 @@ class CourseQueryService
 
         if ($lesson->isVideo()) {
             $data['has_progress'] = (bool) ($lesson->has_progress ?? $lesson->progress()->exists());
-            $data['video'] = $lesson->video ? [
-                'id' => $lesson->video->id,
-                'file_name' => $lesson->video->file_name,
-                'size_bytes' => $lesson->video->size_bytes,
-                'duration_seconds' => $lesson->video->duration_seconds,
-                'width' => $lesson->video->width,
-                'height' => $lesson->video->height,
-                // The admin previews it like a learner would - without the seek block.
-                'stream_url' => $this->streams->url($lesson->video, $viewer->id),
-            ] + $this->transcoding->presentForAdmin($lesson->video) : null;
+            $data['video'] = $lesson->video ? $this->presentVideo($lesson->video, $viewer) : null;
         }
 
         if ($lesson->isQuiz()) {
@@ -179,6 +170,24 @@ class CourseQueryService
         }
 
         return $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function presentVideo(CourseVideo $video, User $viewer): array
+    {
+        $transcoding = $this->transcoding->presentForAdmin($video, $viewer->id);
+
+        return [
+            'id' => $video->id,
+            'file_name' => $video->file_name,
+            'size_bytes' => $video->size_bytes,
+            'duration_seconds' => $video->duration_seconds,
+            'width' => $video->width,
+            'height' => $video->height,
+            // The admin previews it like a learner would - without the seek
+            // block. `stream_url` is the high level, as for the learner.
+            'stream_url' => end($transcoding['qualities'])['stream_url'],
+        ] + $transcoding;
     }
 
     /**

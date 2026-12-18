@@ -26,10 +26,4 @@ class CourseVideoQuality extends Model
     {
         return $this->belongsTo(CourseVideo::class, 'course_video_id');
     }
-
-    /** "720p" → 720, for sorting best first. */
-    public function height(): int
-    {
-        return (int) $this->quality;
-    }
 }

@@ -179,7 +179,7 @@ class CourseException extends ToolboxException
 
     public static function transcodingDisabled(): self
     {
-        return new self('Video qualities are turned off on this server.', 'TRANSCODING_DISABLED', 409);
+        return new self('Video qualities are not set up on this server.', 'TRANSCODING_DISABLED', 409);
     }
 
     public static function transcodeNoVideo(): self

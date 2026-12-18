@@ -2,82 +2,62 @@
 
 namespace App\Services\Courses\Transcoding;
 
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 /**
- * The transcoding server's HTTP API - the same server, and the same calls, the
- * old courses system used (VpsApiClient there):
+ * The transcoding server's HTTP API (videotranscoding.rdexperts.tech), every
+ * call with the X-API-Key header:
  *
- *   POST {url}/api/transcode                         header X-API-Key
- *        {video_id, video_url, callback_url, qualities[]}
- *        2xx          → accepted; the callback follows
- *        409 + status:"completed" → this (project, video_id) was already done:
- *                       the files are ready, and no callback will come
- *   GET  {url}/api/download/{project_key}/{video_id}/{quality}   header X-API-Key
+ *   POST {url}/api/transcode  {video_id, video_url, callback_url, qualities[]}
+ *        2xx → accepted; the callback follows. The server keeps every
+ *        (project, video_id) it has ever seen and answers 409 for a repeat,
+ *        whatever became of it - so each request uses a new video_id.
+ *        422 → it will never accept this request.
+ *   GET  {url}/api/download/{project_key}/{video_id}/{quality}
  *
- * The callback the server POSTs back: {project_key, video_id, status
- * ("completed" | "failed"), download_urls: {quality: url}, error}.
+ * The callback it POSTs back is unsigned: {project_key, video_id, status
+ * ("completed" | "failed"), download_urls, error}. Only status and error are
+ * read; the download links are always built here (downloadUrl()).
  */
 class TranscodingClient
 {
-    public const ACCEPTED = 'accepted';
+    private const REQUEST_TIMEOUT_SECONDS = 30;
 
-    public const ALREADY_DONE = 'already_done';
+    /** One quality; the job has an hour in all (DownloadCourseVideoQualitiesJob). */
+    private const DOWNLOAD_TIMEOUT_SECONDS = 1200;
+
+    /** Transcoding is on when the server's address and key are both set. */
+    public function configured(): bool
+    {
+        return $this->url() !== '' && (string) config('toolbox.courses.transcoding.api_key') !== '';
+    }
 
     /**
      * @param  array{video_id: string, video_url: string, callback_url: string, qualities: array<int, string>}  $payload
-     * @return string self::ACCEPTED | self::ALREADY_DONE
      *
-     * @throws RuntimeException the server refused or could not be reached (the job retries)
+     * @throws RuntimeException the server refused or was unreachable; the code is the HTTP status (0 = unreachable)
      */
-    public function request(array $payload): string
+    public function request(array $payload): void
     {
-        $cfg = $this->config();
-        if ($cfg['url'] === '') {
-            throw new RuntimeException('TOOLBOX_TRANSCODING_URL is not set.');
-        }
-
-        $response = Http::withHeaders(['X-API-Key' => $cfg['api_key']])
+        $response = $this->http()
             ->acceptJson()
-            ->timeout((int) $cfg['request_timeout_seconds'])
-            ->post($cfg['url'].'/api/transcode', $payload);
-
-        if ($response->status() === 409 && $response->json('status') === 'completed') {
-            return self::ALREADY_DONE;
-        }
+            ->timeout(self::REQUEST_TIMEOUT_SECONDS)
+            ->post($this->url().'/api/transcode', $payload);
 
         if (! $response->successful()) {
-            throw new RuntimeException('The transcoding server answered '.$response->status().': '.mb_substr($response->body(), 0, 300));
+            throw new RuntimeException(
+                'The transcoding server answered '.$response->status().': '.mb_substr($response->body(), 0, 300),
+                $response->status(),
+            );
         }
-
-        return self::ACCEPTED;
     }
 
     /** The URL the server serves a finished quality at. */
     public function downloadUrl(string $token, string $quality): string
     {
-        $cfg = $this->config();
-
-        return $cfg['url'].'/api/download/'.rawurlencode($cfg['project_key']).'/'.rawurlencode($token).'/'.rawurlencode($quality);
-    }
-
-    /**
-     * Only URLs on the transcoding server itself are ever fetched (with our API
-     * key): a callback cannot make this app download from anywhere else.
-     */
-    public function isServerUrl(string $url): bool
-    {
-        $server = parse_url($this->config()['url']);
-        $given = parse_url($url);
-
-        if (! is_array($server) || ! is_array($given) || empty($given['host'])) {
-            return false;
-        }
-
-        return strtolower($given['scheme'] ?? '') === strtolower($server['scheme'] ?? '')
-            && strtolower($given['host']) === strtolower($server['host'] ?? '')
-            && ($given['port'] ?? null) === ($server['port'] ?? null);
+        return $this->url().'/api/download/'.rawurlencode($this->projectKey()).'/'.rawurlencode($token).'/'.rawurlencode($quality);
     }
 
     /**
@@ -87,21 +67,28 @@ class TranscodingClient
      */
     public function download(string $url, string $sinkPath): void
     {
-        $cfg = $this->config();
-
-        $response = Http::withHeaders(['X-API-Key' => $cfg['api_key']])
-            ->timeout((int) $cfg['download_timeout_seconds'])
+        $response = $this->http()
+            ->timeout(self::DOWNLOAD_TIMEOUT_SECONDS)
             ->withOptions(['sink' => $sinkPath])
             ->get($url);
 
         if (! $response->successful()) {
-            throw new RuntimeException('Download answered '.$response->status());
+            throw new RuntimeException('Download answered '.$response->status(), $response->status());
         }
     }
 
-    /** @return array<string, mixed> */
-    private function config(): array
+    private function projectKey(): string
     {
-        return (array) config('toolbox.courses.transcoding');
+        return (string) config('toolbox.courses.transcoding.project_key');
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::withHeaders(['X-API-Key' => (string) config('toolbox.courses.transcoding.api_key')]);
+    }
+
+    private function url(): string
+    {
+        return rtrim((string) config('toolbox.courses.transcoding.url'), '/');
     }
 }

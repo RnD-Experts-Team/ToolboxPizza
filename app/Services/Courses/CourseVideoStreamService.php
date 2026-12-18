@@ -41,11 +41,12 @@ class CourseVideoStreamService
         return rtrim($baseUrl, '/').$this->signedPath($video, 0, null, $hours * 60);
     }
 
-    /** The file on disk (the original, or one quality of it), or null when it is gone. */
-    public function absolutePath(CourseVideo $video, ?string $quality = null): ?string
+    /**
+     * Where the file is on the video disk (the original, or one quality of
+     * it), relative to the disk root, or null when it is gone.
+     */
+    public function diskPath(CourseVideo $video, ?string $quality = null): ?string
     {
-        $disk = Storage::disk((string) config('toolbox.courses.video_disk'));
-
         $path = $video->path;
         if ($quality !== null) {
             $path = $video->qualities()->where('quality', $quality)->value('path');
@@ -54,7 +55,15 @@ class CourseVideoStreamService
             }
         }
 
-        return $disk->exists($path) ? $disk->path($path) : null;
+        return Storage::disk((string) config('toolbox.courses.video_disk'))->exists($path) ? $path : null;
+    }
+
+    /** The same file as an absolute path, or null when it is gone. */
+    public function absolutePath(CourseVideo $video, ?string $quality = null): ?string
+    {
+        $path = $this->diskPath($video, $quality);
+
+        return $path === null ? null : Storage::disk((string) config('toolbox.courses.video_disk'))->path($path);
     }
 
     private function signedPath(CourseVideo $video, int $userId, ?string $quality, int $minutes): string

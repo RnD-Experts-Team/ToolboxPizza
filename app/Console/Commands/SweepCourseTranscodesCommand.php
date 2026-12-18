@@ -6,9 +6,9 @@ use App\Services\Courses\Transcoding\CourseVideoTranscodeService;
 use Illuminate\Console\Command;
 
 /**
- * A video sent to the transcoding server with no answer after
- * toolbox.courses.transcoding.stuck_hours becomes `failed`, so the admin sees
- * it and can press "try again". The original plays either way.
+ * A video still waiting on the transcoding server (or its
+ * download) after a day becomes `failed`, so the admin sees it and can press
+ * "try again". The original plays either way.
  */
 class SweepCourseTranscodesCommand extends Command
 {
