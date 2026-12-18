@@ -44,6 +44,21 @@ return [
             'after_commit' => false,
         ],
 
+        // Course video transcoding (RequestCourseVideoTranscodeJob and
+        // DownloadCourseVideoQualitiesJob): a download runs up to an hour, far
+        // past the 90 s retry_after above, which would hand a running job to a
+        // second worker. retry_after stays above the jobs' $timeout (3900).
+        // The default worker does not read this queue; it needs its own:
+        //   php artisan queue:work long --queue=long --timeout=3900
+        'long' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'long',
+            'retry_after' => 4000,
+            'after_commit' => true,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

@@ -87,6 +87,18 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(300)->by('target:'.self::tokenKey($request)),
         ]);
 
+        // Watch-progress reports. Normal play sends one every 30 s plus a few
+        // on pause/seek/end, so 2-4 a minute; a client looping on a bad
+        // connection would otherwise run at the poll rate straight into the
+        // enrollment row lock. Replaces `throttle:api` like a poll route, with
+        // the same per-IP ceiling. Real limits only, and the route attaches it
+        // with the framework's ThrottleRequests (not `throttle`): it blocks
+        // whether or not app.throttle_enforce is on.
+        RateLimiter::for('api-progress', fn (Request $request) => [
+            Limit::perMinute(20)->by(self::tokenKey($request)),
+            Limit::perMinute(5000)->by('ip:'.$request->ip()),
+        ]);
+
         RateLimiter::for('api-heavy', fn (Request $request) => [
             Limit::perMinute(60)->by(self::tokenKey($request)),
             Limit::perMinute(20)->by('target:m:'.self::tokenKey($request)),
@@ -104,6 +116,24 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api-upload', fn (Request $request) => [
             Limit::perMinute(60)->by(self::tokenKey($request)),
             Limit::perMinute(20)->by('target:'.self::tokenKey($request)),
+        ]);
+
+        // Course video chunks, copied from ScreensPizza. The chunk route DROPS
+        // `throttle:api` (its write limit would stop a big upload in seconds)
+        // and carries its own per-IP ceiling. With 1 MB chunks a 2 GB video is
+        // ~2000 requests, inside one minute of this.
+        RateLimiter::for('api-upload-chunk', fn (Request $request) => [
+            Limit::perMinute(2000)->by(self::tokenKey($request)),
+            Limit::perMinute(5000)->by('ceiling:ip:'.$request->ip()),
+            Limit::perMinute(600)->by('target:'.self::tokenKey($request)),
+        ]);
+
+        // The signed course-video stream. It has no bearer (a <video> tag sends
+        // none), so it is keyed on the IP - and a store's staff share one NAT
+        // address, while seeking makes a player issue several Range requests.
+        RateLimiter::for('media', fn (Request $request) => [
+            Limit::perMinute(3000)->by('media:ip:'.$request->ip()),
+            Limit::perMinute(1200)->by('target:media:ip:'.$request->ip()),
         ]);
     }
 

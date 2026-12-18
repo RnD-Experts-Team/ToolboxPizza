@@ -143,4 +143,109 @@ return [
             'grace_hours' => (int) env('TOOLBOX_ATTACHMENT_GRACE_HOURS', 24),
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Courses
+    |--------------------------------------------------------------------------
+    |
+    | Video + quiz training assigned by HQ. See docs/COURSES_IMPLEMENTATION_TASKS.md.
+    |
+    | The completion threshold is FIXED system-wide by decision - deliberately
+    | not an env var, so it cannot drift per server. Seeking is always blocked
+    | and playback is 1x only; the two tolerances below are how much slack the
+    | server gives a real player (buffering, clock skew), not a feature switch.
+    */
+    'courses' => [
+        // A video lesson completes once this share of it was watched.
+        'completion_threshold' => 90,
+
+        // A watched segment may start at most this far past the furthest point
+        // already reached; anything later is a seek and is ignored.
+        'seek_tolerance_seconds' => (int) env('TOOLBOX_COURSES_SEEK_TOLERANCE', 5),
+
+        // Watched time accepted per report is capped at the real time since the
+        // last report plus this - nobody watches faster than 1x.
+        'wallclock_tolerance_seconds' => (int) env('TOOLBOX_COURSES_WALLCLOCK_TOLERANCE', 5),
+
+        // The very first report of a lesson has no earlier report to measure
+        // real time from. The player should send an empty "start" report when
+        // playback begins; if it did not, at most this much of the first
+        // report is credited (once per lesson - the most a cheat could gain).
+        'first_report_grace_seconds' => (int) env('TOOLBOX_COURSES_FIRST_REPORT_GRACE', 60),
+
+        // PRIVATE disk: videos are served only through a signed URL. Covers go
+        // on `public` - they are not sensitive and <img> sends no bearer.
+        'video_disk' => env('TOOLBOX_COURSES_VIDEO_DISK', 'local'),
+        'cover_disk' => env('TOOLBOX_COURSES_COVER_DISK', 'public'),
+
+        // The chunk size we WANT. The server lowers it at runtime to fit the
+        // live PHP upload_max_filesize / post_max_size, so no php.ini change is
+        // needed. Set it to 1 where nginx keeps its 1 MB client_max_body_size.
+        'chunk_size_mb' => (int) env('TOOLBOX_COURSES_CHUNK_SIZE_MB', 5),
+
+        // Let nginx send the video bytes (X-Accel-Redirect) instead of PHP: set
+        // this to the internal location below, e.g. /_course_videos. Empty =
+        // PHP streams the file itself (dev, tests, safe fallback).
+        //
+        // # Toolbox storage mounted read-only into nginx, e.g. /srv/toolbox-storage = <toolbox>/storage/app/private
+        // location /_course_videos/ {
+        //     internal;
+        //     alias /srv/toolbox-storage/;
+        //     sendfile on;
+        //     tcp_nopush on;
+        //     aio threads;
+        //     # Fair share of the upload: a fast viewer gets its first 2 MB at
+        //     # full speed, then 4 Mbit/s - above 720p's 2.6 - so one fast
+        //     # connection buffering ahead cannot starve everyone else.
+        //     limit_rate_after 2m;
+        //     limit_rate 512k;
+        //     open_file_cache max=1000 inactive=60s;
+        //     add_header Cache-Control "private, max-age=3600" always;
+        // }
+        'video_accel_prefix' => env('TOOLBOX_COURSES_VIDEO_ACCEL_PREFIX', ''),
+
+        // How long a signed stream URL stays valid.
+        'stream_url_minutes' => (int) env('TOOLBOX_COURSES_STREAM_URL_MINUTES', 240),
+
+        // Chunk folders no lesson was created from are pruned after this.
+        'upload_stale_hours' => (int) env('TOOLBOX_COURSES_UPLOAD_STALE_HOURS', 24),
+
+        // Defaults for a new quiz lesson.
+        'quiz_pass_percent' => 80,
+        'quiz_max_attempts' => 3,
+
+        // The same answers arriving again within this many seconds of the last
+        // attempt are a double click or a retry: that attempt is returned and
+        // nothing is counted. (The client never sends an attempt number.)
+        'quiz_resend_window_seconds' => 10,
+
+        // The "due soon" reminder goes out this many days before the due date.
+        'reminder_days_before' => (int) env('TOOLBOX_COURSES_REMINDER_DAYS_BEFORE', 2),
+
+        // Where an announcement or a reminder sends the learner in b-dashboard-pizza:
+        // this path + '/' + the course id.
+        'action_url' => env('TOOLBOX_COURSES_ACTION_URL', '/dashboard/courses'),
+
+        'notifications' => [
+            'enabled' => (bool) env('TOOLBOX_COURSE_NOTIFICATIONS_ENABLED', true),
+        ],
+
+        /*
+         | Lower qualities (360p / 480p / 720p) from the transcoding server
+         | (videotranscoding.rdexperts.tech). On when the url and the api key
+         | are both set; off, a new video simply plays its original.
+         |
+         | The server must reach this app from outside (it downloads the
+         | original and POSTs its callback to APP_URL), so it cannot work
+         | against a localhost Toolbox. Its two jobs run on the `long` queue
+         | connection (config/queue.php), which needs its own worker.
+         */
+        'transcoding' => [
+            'url' => (string) env('TOOLBOX_TRANSCODING_URL', ''),
+            'api_key' => (string) env('TOOLBOX_TRANSCODING_API_KEY', ''),
+            // OUR key on that server. The server keeps jobs per (project_key, video_id).
+            'project_key' => (string) (env('TOOLBOX_TRANSCODING_PROJECT_KEY') ?: 'toolbox_courses'),
+        ],
+    ],
 ];
