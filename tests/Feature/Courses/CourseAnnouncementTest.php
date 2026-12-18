@@ -148,6 +148,7 @@ class CourseAnnouncementTest extends TestCase
         $this->assign([$this->makeUser(1)->id]);
 
         $this->assertSame('Meeting', $this->events()[0]['data']['type']);
+        $this->assertSame('Open Meeting', $this->events()[0]['data']['action_label']);
     }
 
     public function test_a_long_description_is_cut_and_markup_is_dropped(): void

@@ -58,13 +58,15 @@ class CourseAnnouncementService
 
         $version = $this->version();
 
+        $type = $this->typeName($course);
+
         $announcement = [
             'source' => self::SOURCE,
             'source_ref' => (string) $course->id,
-            'type' => $this->typeName($course),
+            'type' => $type,
             'title' => $course->title,
             'body' => $this->body($course),
-            'action_label' => 'Open course',
+            'action_label' => $this->actionLabel($type),
             'action_url' => rtrim((string) config('toolbox.courses.action_url'), '/').'/'.$course->id,
             'is_active' => $course->status === CourseStatus::Published,
             'notify' => $notify,
@@ -162,6 +164,12 @@ class CourseAnnouncementService
         $name = $course->course_type_id ? CourseType::withTrashed()->whereKey($course->course_type_id)->value('name') : null;
 
         return $name ?: self::DEFAULT_TYPE;
+    }
+
+    /** The button names what it opens: "Open Meeting" for a Meeting, "Open course" with no type. */
+    private function actionLabel(string $type): string
+    {
+        return $type === self::DEFAULT_TYPE ? 'Open course' : 'Open '.$type;
     }
 
     /** The start of the description, markup dropped. One announcement serves every assignee, so no due date. */
