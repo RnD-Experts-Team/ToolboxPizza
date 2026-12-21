@@ -11,9 +11,9 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * Replicated from pizzasys via auth.v1.store.* - this service never mints a store.
  *
  * `store_number` is pizzasys' `store_id` string (e.g. "03795-00001") and is the
- * {storeId} segment in our API routes. The primary key is pizzasys' own store
- * id, so user_store_roles.store_id (a foreign key to it) lines up with the
- * store_id pizzasys sends in its grant events.
+ * {storeId} segment in our API routes. It is ALSO the value
+ * user_store_roles.store_id holds, which is why store access can be answered
+ * locally without ever touching this table's integer primary key.
  */
 class Store extends Model
 {

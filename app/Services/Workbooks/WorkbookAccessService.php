@@ -6,6 +6,7 @@ use App\Enums\WorkbookAudience;
 use App\Enums\WorkbookVisibility;
 use App\Enums\WorkbookVisibleType;
 use App\Exceptions\WorkbookException;
+use App\Models\Store;
 use App\Models\User;
 use App\Models\Workbook;
 use App\Models\WorkbookFolder;
@@ -60,7 +61,10 @@ class WorkbookAccessService
     /** @var array<string, array<int, string>> "type:id" => role names */
     private array $roleNames = [];
 
-    /** @var array<int, array{user_id: int, store_ids: array<int, int>|null, roles_by_store: array<int|string, array<int, string>>}> */
+    /** @var array<int, string> stores.id => store_number */
+    private array $storeCodes = [];
+
+    /** @var array<int, array{user_id: int, store_ids: array<int, int>|null, roles_by_store: array<string, array<int, string>>}> */
     private array $viewers = [];
 
     public function __construct(private readonly StoreAccessResolver $storeAccess) {}
@@ -74,6 +78,7 @@ class WorkbookAccessService
         $this->parents = null;
         $this->folders = [];
         $this->roleNames = [];
+        $this->storeCodes = [];
         $this->viewers = [];
     }
 
@@ -276,18 +281,23 @@ class WorkbookAccessService
                 }
             });
 
-            // 4. Shared with named roles at the owning store. A NULL grant is
-            // unscoped and counts at every store.
+            // 4. Shared with named roles at the owning store. The join to stores
+            // translates our integer store_id into the CODE user_store_roles
+            // holds; matching those by id silently returns nothing, or the
+            // wrong store. 'all' and NULL are both live spellings of an
+            // unscoped grant.
             $outer->orWhere(function (Builder $q) use ($viewer, $type, $table) {
                 $q->whereIn($table.'.visibility', WorkbookVisibility::valuesForAudience(WorkbookAudience::StoreRole))
                     ->whereExists(fn (QueryBuilder $sub) => $sub->selectRaw('1')
                         ->from('workbook_visibility_roles as vr')
+                        ->join('stores as s', 's.id', '=', $table.'.store_id')
                         ->join('user_store_roles as usr', 'usr.role_name', '=', 'vr.role_name')
                         ->whereColumn('vr.visible_id', $table.'.id')
                         ->where('vr.visible_type', $type->value)
                         ->where('usr.user_id', $viewer['user_id'])
                         ->where('usr.active', true)
-                        ->where(fn (QueryBuilder $w) => $w->whereColumn('usr.store_id', $table.'.store_id')
+                        ->where(fn (QueryBuilder $w) => $w->whereColumn('usr.store_id', 's.store_number')
+                            ->orWhere('usr.store_id', 'all')
                             ->orWhereNull('usr.store_id')));
             });
         });
@@ -447,7 +457,7 @@ class WorkbookAccessService
             // list reaches nobody - fail closed.
             WorkbookVisibility::StoreRoleView, WorkbookVisibility::StoreRoleEdit => $link['roles'] !== []
                 && array_intersect(
-                    [...($viewer['roles_by_store'][(int) $link['store_id']] ?? []), ...($viewer['roles_by_store']['all'] ?? [])],
+                    [...($viewer['roles_by_store'][$this->storeCode($link['store_id'])] ?? []), ...($viewer['roles_by_store']['all'] ?? [])],
                     $link['roles'],
                 ) !== [],
         };
@@ -470,7 +480,7 @@ class WorkbookAccessService
      * The viewer's grants, resolved once per request - so walking any chain
      * costs no further queries. Two queries, whatever the workload.
      *
-     * @return array{user_id: int, store_ids: array<int, int>|null, roles_by_store: array<int|string, array<int, string>>}
+     * @return array{user_id: int, store_ids: array<int, int>|null, roles_by_store: array<string, array<int, string>>}
      */
     private function viewer(User $user): array
     {
@@ -664,5 +674,15 @@ class WorkbookAccessService
             ->each(function (WorkbookVisibilityRole $row) use ($type) {
                 $this->roleNames[$type->value.':'.(int) $row->visible_id][] = (string) $row->role_name;
             });
+    }
+
+    /**
+     * stores.id => store_number, because user_store_roles matches on the CODE.
+     * withTrashed(): a soft-deleted store must not turn a private workbook
+     * public by failing to resolve - the empty string matches no grant.
+     */
+    private function storeCode(int $storeId): string
+    {
+        return $this->storeCodes[$storeId] ??= (string) (Store::query()->withTrashed()->whereKey($storeId)->value('store_number') ?? '');
     }
 }

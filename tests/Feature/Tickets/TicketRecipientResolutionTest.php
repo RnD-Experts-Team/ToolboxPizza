@@ -8,7 +8,6 @@ use App\Models\TicketLevel;
 use App\Models\TicketSection;
 use App\Models\User;
 use App\Models\UserStoreRole;
-use Tests\Concerns\GrantStore;
 use App\Services\Tickets\TicketAccessService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -70,7 +69,7 @@ class TicketRecipientResolutionTest extends TestCase
     {
         UserStoreRole::query()->create([
             'id' => random_int(100000, 999999),
-            'user_id' => $u->id, 'store_id' => GrantStore::id($storeCode),
+            'user_id' => $u->id, 'store_id' => $storeCode,
             'role_name' => 'hiring_manager', 'active' => $active,
         ]);
     }
@@ -205,7 +204,8 @@ class TicketRecipientResolutionTest extends TestCase
 
     public function test_a_null_store_grant_is_treated_as_all_stores(): void
     {
-        // NULL is an unscoped grant: every store.
+        // The estate's older shape for an unscoped grant; still live in
+        // replicated rows.
         $u = $this->user(10);
         $this->assignToSection($u, $this->section, storeScoped: true);
         UserStoreRole::query()->create([
@@ -235,21 +235,22 @@ class TicketRecipientResolutionTest extends TestCase
     }
 
     /**
-     * user_store_roles.store_id is stores.id (a foreign key): a grant at
-     * store 7 reaches store 7 and no other.
+     * THE ID-VS-CODE TRAP.
+     *
+     * user_store_roles.store_id holds the CODE. A row holding the numeric
+     * primary key as a string must NOT be read as access to that store.
      */
-    public function test_a_grant_matches_its_store_by_id_and_no_other(): void
+    public function test_a_grant_holding_the_numeric_pk_does_not_match_the_store(): void
     {
         $store = Store::query()->create(['id' => 7, 'store_number' => '00007-00001', 'name' => 'Seven']);
 
         $u = $this->user(10);
         $this->assignToSection($u, $this->section, storeScoped: true);
         UserStoreRole::query()->create([
-            'id' => 1, 'user_id' => 10, 'store_id' => 7, 'role_name' => 'r', 'active' => true,
+            'id' => 1, 'user_id' => 10, 'store_id' => '7', 'role_name' => 'r', 'active' => true,
         ]);
 
-        $this->assertSame([10], $this->recipients($store));
-        $this->assertSame([], $this->recipients());
+        $this->assertSame([], $this->recipients($store));
     }
 
     // ---- the collapse rule ---------------------------------------------

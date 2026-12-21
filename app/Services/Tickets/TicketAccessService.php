@@ -271,7 +271,7 @@ class TicketAccessService
 
         $ids = array_values(array_unique([
             ...$unscoped,
-            ...$this->storeAccess->filterUsersWithStoreAccess($scoped, (int) $store->id),
+            ...$this->storeAccess->filterUsersWithStoreAccess($scoped, $store->store_number),
         ]));
         sort($ids);
 
@@ -287,7 +287,7 @@ class TicketAccessService
         foreach ($this->candidatesFor($section) as $candidate) {
             if ($candidate['user_id'] === $userId) {
                 return $candidate['store_scoped'] === false
-                    || $this->storeAccess->canAccessStore($userId, (int) $store->id);
+                    || $this->storeAccess->canAccessStore($userId, $store->store_number);
             }
         }
 

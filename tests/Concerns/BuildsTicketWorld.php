@@ -72,14 +72,14 @@ trait BuildsTicketWorld
     }
 
     /**
-     * Named by store CODE; saved as that store's id. `all` is an unscoped grant.
+     * The store CODE, never the id - that distinction is the point of the table.
      */
     protected function grantStore(User $user, ?string $storeCode = null, bool $active = true): UserStoreRole
     {
         return UserStoreRole::query()->create([
             'id' => random_int(100000, 9999999),
             'user_id' => $user->id,
-            'store_id' => GrantStore::id($storeCode ?? $this->store->store_number),
+            'store_id' => $storeCode ?? $this->store->store_number,
             'role_name' => 'hiring_manager',
             'active' => $active,
         ]);

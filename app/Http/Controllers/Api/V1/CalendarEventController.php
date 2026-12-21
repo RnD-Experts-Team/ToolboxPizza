@@ -75,18 +75,15 @@ class CalendarEventController extends Controller
             ->limit(100)
             ->get();
 
-        // user_store_roles holds stores.id (NULL = every store); this answer
-        // has always named stores by code, with 'all' for every store.
         $stores = $this->managerRoles()
-            ->whereIn('user_store_roles.user_id', $users->modelKeys())
-            ->leftJoin('stores', 'stores.id', '=', 'user_store_roles.store_id')
-            ->get(['user_store_roles.user_id', 'stores.store_number'])
+            ->whereIn('user_id', $users->modelKeys())
+            ->get(['user_id', 'store_id'])
             ->groupBy('user_id');
 
         return response()->json(['data' => $users->map(fn (User $u) => [
             'id'     => (int) $u->id,
             'name'   => $u->name,
-            'stores' => $stores->get($u->id, collect())->map(fn ($r) => $r->store_number ?? 'all')->unique()->sort()->values()->all(),
+            'stores' => $stores->get($u->id, collect())->map(fn ($r) => $r->store_id ?? 'all')->unique()->sort()->values()->all(),
         ])->values()->all()]);
     }
 
@@ -518,8 +515,8 @@ class CalendarEventController extends Controller
     private function managerRoles(): Builder
     {
         return UserStoreRole::query()
-            ->where('user_store_roles.active', true)
-            ->whereRaw("LOWER(REPLACE(user_store_roles.role_name, '_', ' ')) = ?", [self::PEOPLE_ROLE]);
+            ->where('active', true)
+            ->whereRaw("LOWER(REPLACE(role_name, '_', ' ')) = ?", [self::PEOPLE_ROLE]);
     }
 
     /**

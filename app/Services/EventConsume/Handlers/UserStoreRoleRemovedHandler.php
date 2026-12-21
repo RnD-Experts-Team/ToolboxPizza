@@ -13,9 +13,11 @@ use Illuminate\Support\Facades\DB;
  * Deletes by assignment id and nothing else. pizzasys always sends one.
  *
  * NotificationsPizza's copy carries a fallback that targets (user_id, role_id,
- * store_id) when the id is absent. This table has no role_id to match on, so
- * such a fallback could only guess. A branch that looks like it cleans up and
- * may not is worse than no branch, so this throws instead.
+ * store_id) when the id is absent, and that fallback cannot work: it resolves
+ * store_id to an INTEGER and compares it to a column holding the store CODE,
+ * and it matches NULL for an unscoped grant where the assigned handler writes
+ * the string 'all'. It silently deletes nothing. A branch that looks like it
+ * cleans up and does not is worse than no branch, so this throws instead.
  */
 class UserStoreRoleRemovedHandler implements EventHandlerInterface
 {
