@@ -14,10 +14,13 @@ use Illuminate\Support\Facades\DB;
  * Turns an assignment choice into people, and answers the pickers that make
  * the choice (GET course-audience).
  *
- * STORE MATCHING IS EXACT. A grant stored as 'all' (or the older NULL) means
- * "this role everywhere" for permissions, but for training it would mean a
- * course sent to ONE store reaches every HQ person too. So only rows naming a
- * real store code count - the opposite of UserStoreRole::scopeCoveringStore().
+ * STORE MATCHING IS EXACT. An unscoped grant (store_id NULL) means "this role
+ * everywhere" for permissions, but for training it would mean a course sent to
+ * ONE store reaches every HQ person too. So only rows naming a real store
+ * count - the opposite of UserStoreRole::scopeCoveringStore().
+ *
+ * user_store_roles.store_id is stores.id; everything this class answers or
+ * takes speaks store CODES (store_number), as the API always has.
  *
  * Roles match by name, as replicated; the pizzasys role hierarchy is not here
  * (same as workbooks): a general manager matches `crew` only if they hold it.
@@ -79,15 +82,15 @@ class CourseAudienceResolver
     private function byGrant(array $stores, array $roles): array
     {
         $rows = $this->realGrants()
-            ->when($stores !== [], fn (Builder $q) => $q->whereIn('user_store_roles.store_id', $stores))
+            ->when($stores !== [], fn (Builder $q) => $q->whereIn('stores.store_number', $stores))
             ->when($roles !== [], fn (Builder $q) => $q->whereIn('user_store_roles.role_name', $roles))
             ->orderBy('user_store_roles.user_id')
-            ->orderBy('user_store_roles.store_id')
-            ->get(['user_store_roles.user_id', 'user_store_roles.store_id']);
+            ->orderBy('stores.store_number')
+            ->get(['user_store_roles.user_id', 'stores.store_number']);
 
         $result = [];
         foreach ($rows as $row) {
-            $result[(int) $row->user_id] ??= (string) $row->store_id;
+            $result[(int) $row->user_id] ??= (string) $row->store_number;
         }
 
         return $result;
@@ -103,9 +106,9 @@ class CourseAudienceResolver
     public function stores(): array
     {
         $counts = $this->realGrants()
-            ->select('user_store_roles.store_id', DB::raw('COUNT(DISTINCT user_store_roles.user_id) as people'))
-            ->groupBy('user_store_roles.store_id')
-            ->pluck('people', 'user_store_roles.store_id');
+            ->select('stores.store_number', DB::raw('COUNT(DISTINCT user_store_roles.user_id) as people'))
+            ->groupBy('stores.store_number')
+            ->pluck('people', 'store_number');
 
         return Store::query()->orderBy('store_number')->get(['store_number', 'name'])
             ->map(fn (Store $s) => [
@@ -161,7 +164,9 @@ class CourseAudienceResolver
     // ── Internals ──────────────────────────────────────────────────────────
 
     /**
-     * Active grants naming a real store code, held by a user who exists here.
+     * Active grants at a real store (joined, so stores.store_number is the
+     * code), held by a user who exists here. The inner join drops unscoped
+     * grants (store_id NULL).
      *
      * @return Builder<UserStoreRole>
      */
@@ -169,9 +174,8 @@ class CourseAudienceResolver
     {
         return UserStoreRole::query()
             ->join('users', 'users.id', '=', 'user_store_roles.user_id')
-            ->where('user_store_roles.active', true)
-            ->whereNotNull('user_store_roles.store_id')
-            ->where('user_store_roles.store_id', '!=', 'all');
+            ->join('stores', 'stores.id', '=', 'user_store_roles.store_id')
+            ->where('user_store_roles.active', true);
     }
 
     /**
@@ -187,10 +191,10 @@ class CourseAudienceResolver
         return $this->realGrants()
             ->whereIn('user_store_roles.user_id', $userIds)
             ->distinct()
-            ->orderBy('user_store_roles.store_id')
-            ->get(['user_store_roles.user_id', 'user_store_roles.store_id'])
+            ->orderBy('stores.store_number')
+            ->get(['user_store_roles.user_id', 'stores.store_number'])
             ->groupBy('user_id')
-            ->map(fn (Collection $rows) => $rows->pluck('store_id')->map(fn ($c) => (string) $c)->unique()->values()->all())
+            ->map(fn (Collection $rows) => $rows->pluck('store_number')->map(fn ($c) => (string) $c)->unique()->values()->all())
             ->all();
     }
 }

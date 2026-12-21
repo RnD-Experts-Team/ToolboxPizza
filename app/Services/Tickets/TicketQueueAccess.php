@@ -112,7 +112,7 @@ class TicketQueueAccess
         }
 
         // Only a store the caller holds a role at can grant it. An unscoped
-        // grant ('all') is a role at every store, so every store is a candidate.
+        // grant (store_id NULL) is a role at every store, so every store is a candidate.
         $candidates = $this->storeAccess->accessibleStoreIdsFor((int) $user->id)
             ?? Store::query()->pluck('id')->map(fn ($id) => (int) $id)->all();
 
