@@ -54,7 +54,9 @@ class CourseMediaController extends Controller
                 'Content-Type' => $mime,
                 'X-Accel-Redirect' => "{$prefix}/{$encoded}",
                 'X-Accel-Buffering' => 'no',
-            ]);
+                // nginx caps each viewer's speed. The transcoding server (u = 0) takes the
+                // whole original once, so the cap only eats into its time.
+            ] + ($request->query('u') === '0' ? ['X-Accel-Limit-Rate' => 'off'] : []));
         }
 
         $path = $this->streams->absolutePath($video, $quality);
