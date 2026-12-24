@@ -216,6 +216,15 @@ class CourseVideoStreamTest extends TestCase
         $this->assertNull($response->headers->get('Content-Range'));
     }
 
+    public function test_only_the_transcoding_servers_link_lifts_the_nginx_speed_cap(): void
+    {
+        config(['toolbox.courses.video_accel_prefix' => '/_course_videos']);
+
+        $source = $this->streams->sourceUrl($this->video, 'http://localhost', 1);
+        $this->get($source)->assertOk()->assertHeader('X-Accel-Limit-Rate', 'off');
+        $this->get($this->url())->assertOk()->assertHeaderMissing('X-Accel-Limit-Rate');
+    }
+
     public function test_with_an_accel_prefix_a_quality_and_odd_file_names_are_redirected_encoded(): void
     {
         config(['toolbox.courses.video_accel_prefix' => '/_course_videos/']);
