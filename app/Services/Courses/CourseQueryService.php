@@ -2,6 +2,7 @@
 
 namespace App\Services\Courses;
 
+use App\Enums\CourseEnrollmentSource;
 use App\Enums\CourseEnrollmentStatus;
 use App\Enums\CourseStatus;
 use App\Models\Course;
@@ -48,6 +49,7 @@ class CourseQueryService
             ->withCount('lessons')
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->where('status', $s))
             ->when($filters['course_type_id'] ?? null, fn (Builder $q, $t) => $q->where('course_type_id', (int) $t))
+            ->when(isset($filters['public']), fn (Builder $q) => $q->where('is_public', (bool) $filters['public']))
             ->when($filters['search'] ?? null, fn (Builder $q, string $s) => $q->where('title', 'like', '%'.addcslashes($s, '%_\\').'%'))
             // A store narrows the list to courses someone there is assigned to.
             ->when($store, fn (Builder $q, string $code) => $q->whereHas(
@@ -111,6 +113,8 @@ class CourseQueryService
                 : null,
             'status' => $course->status->value,
             'status_label' => $course->status->label(),
+            'is_public' => $course->is_public,
+            'public_in_order' => $course->public_in_order,
             // What the status buttons can offer; anything else is COURSE_STATUS_TRANSITION.
             'allowed_transitions' => array_map(fn (CourseStatus $s) => $s->value, $course->status->allowedTransitions()),
             'is_editable' => $course->status->isEditable(),
@@ -229,6 +233,7 @@ class CourseQueryService
                 ? ['id' => $enrollment->user->id, 'name' => $enrollment->user->name]
                 : ['id' => $enrollment->user_id],
             'store_code' => $enrollment->store_code,
+            'source' => $enrollment->source->value,
             'status' => $enrollment->status->value,
             'is_overdue' => $enrollment->isOverdue(),
             'due_date' => $enrollment->due_date?->toDateString(),
@@ -245,10 +250,12 @@ class CourseQueryService
 
     /**
      * Per-course counts for a set of courses, in ONE grouped query. Cancelled
-     * enrollments are out of every number.
+     * enrollments are out of every number. Everything but `self_started` is
+     * about ASSIGNED people; `self_started` is how many started it from the
+     * library (any status).
      *
      * @param  array<int, int>  $courseIds
-     * @return array<int, array{assigned: int, not_started: int, in_progress: int, completed: int, overdue: int}>
+     * @return array<int, array{assigned: int, not_started: int, in_progress: int, completed: int, overdue: int, self_started: int}>
      */
     public function counts(array $courseIds, ?string $storeCode = null): array
     {
@@ -259,7 +266,7 @@ class CourseQueryService
         $open = [CourseEnrollmentStatus::NotStarted->value, CourseEnrollmentStatus::InProgress->value];
 
         $rows = DB::table('course_enrollments')
-            ->select('course_id', 'status')
+            ->select('course_id', 'source', 'status')
             ->selectRaw('COUNT(*) as total')
             ->selectRaw(
                 'SUM(CASE WHEN status IN (?, ?) AND due_date < ? THEN 1 ELSE 0 END) as overdue',
@@ -268,12 +275,18 @@ class CourseQueryService
             ->whereIn('course_id', $courseIds)
             ->where('status', '!=', CourseEnrollmentStatus::Cancelled->value)
             ->when($storeCode, fn ($q, string $code) => $q->where('store_code', $code))
-            ->groupBy('course_id', 'status')
+            ->groupBy('course_id', 'source', 'status')
             ->get();
 
         $counts = [];
         foreach ($rows as $row) {
             $c = $counts[$row->course_id] ??= self::emptyCounts();
+            if ($row->source === CourseEnrollmentSource::Self_->value) {
+                $c['self_started'] += (int) $row->total;
+                $counts[$row->course_id] = $c;
+
+                continue;
+            }
             $c['assigned'] += (int) $row->total;
             $c[$row->status] = ($c[$row->status] ?? 0) + (int) $row->total;
             $c['overdue'] += (int) $row->overdue;
@@ -284,10 +297,10 @@ class CourseQueryService
     }
 
     /**
-     * @return array{assigned: int, not_started: int, in_progress: int, completed: int, overdue: int}
+     * @return array{assigned: int, not_started: int, in_progress: int, completed: int, overdue: int, self_started: int}
      */
     private static function emptyCounts(): array
     {
-        return ['assigned' => 0, 'not_started' => 0, 'in_progress' => 0, 'completed' => 0, 'overdue' => 0];
+        return ['assigned' => 0, 'not_started' => 0, 'in_progress' => 0, 'completed' => 0, 'overdue' => 0, 'self_started' => 0];
     }
 }
