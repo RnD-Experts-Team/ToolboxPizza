@@ -175,6 +175,17 @@ class CourseAudienceResolver
     }
 
     /**
+     * The person's store code when they hold a real store grant at exactly
+     * one store, else null - the same rule as people().
+     */
+    public function storeOf(int $userId): ?string
+    {
+        $codes = $this->storeCodesOf([$userId])[$userId] ?? [];
+
+        return count($codes) === 1 ? $codes[0] : null;
+    }
+
+    /**
      * @param  array<int, int>  $userIds
      * @return array<int, array<int, string>> user id => sorted distinct store codes
      */

@@ -27,6 +27,11 @@ use Illuminate\Support\Str;
  * `users` it adds, false adds them silently (courses:announce backfills the
  * assignments that existed before announcements did).
  *
+ * `audience` is "everyone" while the course is in the library (public and
+ * published) - NotificationsPizza then shows it to all and rings everyone once
+ * when it turns so - and "users" otherwise (just the people given it). It is
+ * "users" for a public draft, so publishing it is what rings everyone.
+ *
  * `type` is the course's type ("Courses" when it has none), so the dashboard
  * can group them. A course is never deleted, only archived - that is
  * `is_active` false, which hides the announcement from everyone.
@@ -69,6 +74,7 @@ class CourseAnnouncementService
             'action_label' => $this->actionLabel($type),
             'action_url' => rtrim((string) config('toolbox.courses.action_url'), '/').'/'.$course->id,
             'is_active' => $course->status === CourseStatus::Published,
+            'audience' => $this->isForEveryone($course) ? 'everyone' : 'users',
             'notify' => $notify,
             'version' => $version,
         ];
@@ -102,14 +108,26 @@ class CourseAnnouncementService
     }
 
     /**
-     * Title, type, description or published/archived changed: bring the
-     * announcement up to date, but only if anyone was ever given the course.
+     * Title, type, description, published/archived or public changed: bring
+     * the announcement up to date - if anyone was ever given the course, or it
+     * is (or just stopped being) public. Becoming public rings everyone;
+     * stopping does not ring anyone.
      */
     public function refresh(Course $course): void
     {
-        if ($this->enabled() && $course->enrollments()->exists()) {
-            $this->upsert($course);
+        if (! $this->enabled()) {
+            return;
         }
+
+        if ($course->is_public || $course->wasChanged('is_public') || $course->enrollments()->exists()) {
+            $this->upsert($course, notify: $this->isForEveryone($course));
+        }
+    }
+
+    /** In the course library: public and published. */
+    private function isForEveryone(Course $course): bool
+    {
+        return $course->is_public && $course->status === CourseStatus::Published;
     }
 
     /** A type was renamed: every announced course of it carries the new name. */
@@ -119,7 +137,9 @@ class CourseAnnouncementService
             return;
         }
 
-        Course::query()->where('course_type_id', $type->id)->whereHas('enrollments')->each(fn (Course $c) => $this->upsert($c));
+        Course::query()->where('course_type_id', $type->id)
+            ->where(fn ($q) => $q->where('is_public', true)->orWhereHas('enrollments'))
+            ->each(fn (Course $c) => $this->upsert($c));
     }
 
     /**

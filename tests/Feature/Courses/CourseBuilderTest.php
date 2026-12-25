@@ -181,7 +181,7 @@ class CourseBuilderTest extends TestCase
 
         $this->assertCount(1, $enrollmentQueries, 'one counts query for the whole page');
         $this->assertSame(
-            ['assigned' => 3, 'not_started' => 1, 'in_progress' => 1, 'completed' => 1, 'overdue' => 1],
+            ['assigned' => 3, 'not_started' => 1, 'in_progress' => 1, 'completed' => 1, 'overdue' => 1, 'self_started' => 0],
             $data['A']['counts'],
         );
         $this->assertSame(1, $data['B']['counts']['completed']);

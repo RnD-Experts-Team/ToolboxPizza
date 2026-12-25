@@ -11,6 +11,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /**
  * A course: ordered video and quiz lessons, assigned with a due date.
  * Never deleted - archived.
+ *
+ * A public course (`is_public`) is also in the course library: anyone signed
+ * in can start it, without a due date. `public_in_order` decides whether its
+ * lessons unlock in order for those people (assigned people always go in order).
  */
 class Course extends Model
 {
@@ -20,6 +24,8 @@ class Course extends Model
         'course_type_id',
         'cover_path',
         'status',
+        'is_public',
+        'public_in_order',
         'created_by',
     ];
 
@@ -30,6 +36,8 @@ class Course extends Model
     {
         return [
             'status' => CourseStatus::class,
+            'is_public' => 'boolean',
+            'public_in_order' => 'boolean',
         ];
     }
 
@@ -76,6 +84,17 @@ class Course extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /**
+     * The course library: public and published.
+     *
+     * @param  Builder<Course>  $query
+     * @return Builder<Course>
+     */
+    public function scopeInLibrary(Builder $query): Builder
+    {
+        return $query->where('is_public', true)->where('status', CourseStatus::Published->value);
     }
 
     /**

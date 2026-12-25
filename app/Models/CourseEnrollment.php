@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\CourseEnrollmentSource;
 use App\Enums\CourseEnrollmentStatus;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -15,6 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * The summary columns (required_total, required_done, progress_percent,
  * quiz_score, status) have ONE writer: EnrollmentProgressService.
+ *
+ * `source` self = started from the course library: assignment_id and
+ * due_date are NULL, so it is never overdue and never reminded.
  */
 class CourseEnrollment extends Model
 {
@@ -22,6 +26,7 @@ class CourseEnrollment extends Model
         'course_id',
         'user_id',
         'assignment_id',
+        'source',
         'store_code',
         'due_date',
         'status',
@@ -40,6 +45,7 @@ class CourseEnrollment extends Model
     /** @var array<string, mixed> */
     protected $attributes = [
         'status' => 'not_started',
+        'source' => 'assigned',
         'required_total' => 0,
         'required_done' => 0,
         'progress_percent' => 0,
@@ -52,6 +58,7 @@ class CourseEnrollment extends Model
     {
         return [
             'status' => CourseEnrollmentStatus::class,
+            'source' => CourseEnrollmentSource::class,
             'due_date' => 'immutable_date',
             'required_total' => 'integer',
             'required_done' => 'integer',
@@ -98,13 +105,44 @@ class CourseEnrollment extends Model
 
     /**
      * Open and past its due date. "Today" is UTC, like the rest of Toolbox.
-     * A row due today is not overdue until tomorrow.
+     * A row due today is not overdue until tomorrow. No due date (self-started)
+     * is never overdue.
      */
     public function isOverdue(?DateTimeInterface $today = null): bool
     {
+        if ($this->due_date === null) {
+            return false;
+        }
+
         $today = CarbonImmutable::parse($today ?? now('UTC'))->startOfDay();
 
         return $this->status->isOpen() && $this->due_date->lt($today);
+    }
+
+    public function isSelfStarted(): bool
+    {
+        return $this->source === CourseEnrollmentSource::Self_;
+    }
+
+    /**
+     * Done by the due date; null until completed, or with no due date.
+     */
+    public function completedOnTime(): ?bool
+    {
+        if ($this->completed_at === null || $this->due_date === null) {
+            return null;
+        }
+
+        return $this->completed_at->toDateString() <= $this->due_date->toDateString();
+    }
+
+    /**
+     * @param  Builder<CourseEnrollment>  $query
+     * @return Builder<CourseEnrollment>
+     */
+    public function scopeFromSource(Builder $query, CourseEnrollmentSource $source): Builder
+    {
+        return $query->where($query->qualifyColumn('source'), $source->value);
     }
 
     /**

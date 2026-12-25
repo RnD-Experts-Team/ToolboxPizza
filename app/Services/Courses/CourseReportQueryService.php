@@ -2,6 +2,7 @@
 
 namespace App\Services\Courses;
 
+use App\Enums\CourseEnrollmentSource;
 use App\Enums\CourseEnrollmentStatus;
 use App\Models\Course;
 use App\Models\CourseEnrollment;
@@ -20,6 +21,11 @@ use Illuminate\Support\Facades\DB;
  * read only for ONE person's detail, never for a summary or a table.
  *
  * Cancelled enrollments are out of every number. "Today" is UTC.
+ *
+ * Every report is about ONE source - `assigned` (the default, what the report
+ * always was) or `self` (started from the course library). The two never mix.
+ * A self-started enrollment has no due date, so its overdue / on-time numbers
+ * are null.
  */
 class CourseReportQueryService
 {
@@ -46,8 +52,10 @@ class CourseReportQueryService
      *
      * @return array<string, int|float|null>
      */
-    public function summary(Course $course, ?string $storeCode = null): array
+    public function summary(Course $course, ?string $storeCode = null, CourseEnrollmentSource $source = CourseEnrollmentSource::Assigned): array
     {
+        $dated = $source === CourseEnrollmentSource::Assigned;
+
         $today = now('UTC')->toDateString();
 
         $rows = DB::table('course_enrollments')
@@ -59,6 +67,7 @@ class CourseReportQueryService
             ->selectRaw('COUNT(quiz_score) as quiz_count')
             ->where('course_id', $course->id)
             ->where('status', '!=', CourseEnrollmentStatus::Cancelled->value)
+            ->where('source', $source->value)
             ->when($storeCode, fn ($q, string $code) => $q->where('store_code', $code))
             ->groupBy('status')
             ->get();
@@ -76,12 +85,33 @@ class CourseReportQueryService
             'not_started' => $count('not_started'),
             'in_progress' => $count('in_progress'),
             'completed' => $completed,
-            'overdue' => (int) $rows->sum('overdue'),
+            'overdue' => $dated ? (int) $rows->sum('overdue') : null,
             'completion_percent' => $assigned > 0 ? round($completed * 100 / $assigned, 1) : 0.0,
-            'completed_on_time' => $onTime,
+            'completed_on_time' => $dated ? $onTime : null,
             // Of those who completed, how many did it by their due date.
-            'on_time_percent' => $completed > 0 ? round($onTime * 100 / $completed, 1) : null,
+            'on_time_percent' => $dated && $completed > 0 ? round($onTime * 100 / $completed, 1) : null,
             'average_quiz_score' => $quizCount > 0 ? round((float) $rows->sum('quiz_sum') / $quizCount, 2) : null,
+        ];
+    }
+
+    /**
+     * How many people each source has, for the two tabs. Only `store` changes it.
+     *
+     * @return array{assigned: int, self: int}
+     */
+    public function sourceCounts(Course $course, ?string $storeCode = null): array
+    {
+        $counts = DB::table('course_enrollments')
+            ->where('course_id', $course->id)
+            ->where('status', '!=', CourseEnrollmentStatus::Cancelled->value)
+            ->when($storeCode, fn ($q, string $code) => $q->where('store_code', $code))
+            ->groupBy('source')
+            ->selectRaw('source, COUNT(*) as total')
+            ->pluck('total', 'source');
+
+        return [
+            CourseEnrollmentSource::Assigned->value => (int) ($counts[CourseEnrollmentSource::Assigned->value] ?? 0),
+            CourseEnrollmentSource::Self_->value => (int) ($counts[CourseEnrollmentSource::Self_->value] ?? 0),
         ];
     }
 
@@ -130,6 +160,7 @@ class CourseReportQueryService
             )
             ->where('course_enrollments.course_id', $course->id)
             ->where('course_enrollments.status', '!=', CourseEnrollmentStatus::Cancelled->value)
+            ->where('course_enrollments.source', $filters['source'] ?? CourseEnrollmentSource::Assigned->value)
             ->when(($filters['store'] ?? null) ?: null, fn (Builder $q, string $code) => $q->where('course_enrollments.store_code', $code))
             ->when($status === 'overdue', fn (Builder $q) => $q
                 ->whereIn('course_enrollments.status', ['not_started', 'in_progress'])
@@ -152,6 +183,7 @@ class CourseReportQueryService
     {
         return [
             'enrollment_id' => $e->id,
+            'source' => $e->source->value,
             'user' => ['id' => $e->user_id, 'name' => $e->user_name, 'email' => $e->user_email],
             'store_code' => $e->store_code,
             'status' => $e->status->value,
@@ -164,7 +196,7 @@ class CourseReportQueryService
             'started_at' => $e->started_at?->toIso8601String(),
             'completed_at' => $e->completed_at?->toIso8601String(),
             // null until completed.
-            'completed_on_time' => $e->completed_at ? $e->completed_at->toDateString() <= $e->due_date->toDateString() : null,
+            'completed_on_time' => $e->completedOnTime(),
             'last_activity_at' => $e->last_activity_at?->toIso8601String(),
             // Over all of the person's lessons: reports with a jump or speed-up
             // refused, and the seconds refused. Null when not loaded (person detail).
@@ -255,7 +287,8 @@ class CourseReportQueryService
     }
 
     /**
-     * Every course a person was ever assigned, cancelled included (marked).
+     * Every course a person was ever assigned or started themselves,
+     * cancelled included (marked); `source` tells which.
      *
      * @return array<string, mixed>
      */
@@ -274,6 +307,7 @@ class CourseReportQueryService
             'courses' => $enrollments->map(fn (CourseEnrollment $e) => [
                 'course' => ['id' => $e->course->id, 'title' => $e->course->title, 'status' => $e->course->status->value, 'course_type' => $e->course->courseType?->present()],
                 'enrollment_id' => $e->id,
+                'source' => $e->source->value,
                 'status' => $e->status->value,
                 'is_overdue' => $e->isOverdue(),
                 'store_code' => $e->store_code,
@@ -281,7 +315,7 @@ class CourseReportQueryService
                 'progress_percent' => $e->progress_percent,
                 'quiz_score' => $e->quiz_score,
                 'completed_at' => $e->completed_at?->toIso8601String(),
-                'completed_on_time' => $e->completed_at ? $e->completed_at->toDateString() <= $e->due_date->toDateString() : null,
+                'completed_on_time' => $e->completedOnTime(),
                 'cancelled_at' => $e->cancelled_at?->toIso8601String(),
             ])->all(),
         ];

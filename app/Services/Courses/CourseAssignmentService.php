@@ -3,6 +3,7 @@
 namespace App\Services\Courses;
 
 use App\Enums\CourseAudience;
+use App\Enums\CourseEnrollmentSource;
 use App\Enums\CourseEnrollmentStatus;
 use App\Exceptions\CourseException;
 use App\Models\Course;
@@ -21,7 +22,10 @@ use Illuminate\Validation\ValidationException;
  * anyone:
  *   - no enrollment yet      → created (new)
  *   - cancelled              → reactivated WITH its progress (reactivate)
- *   - open or completed      → left exactly as it is (already)
+ *   - self-started (library) → becomes assigned: gets this assignment and due
+ *                              date, keeps its progress (counted as new, and
+ *                              announced - it is newly assigned to them)
+ *   - assigned, open or completed → left exactly as it is (already)
  *
  * Writes lock the course row, so two admins assigning the same course at once
  * cannot race into the unique key.
@@ -90,12 +94,13 @@ class CourseAssignmentService
 
             $this->insertNew($course, $assignment, $plan['new'], $people, $dueDate);
             $this->reactivate($assignment, $plan['reactivate'], $people, $dueDate);
+            $this->takeOverSelfStarted($assignment, $plan['from_self'], $people, $dueDate);
 
             // Written inside the transaction, so a rolled-back assignment never
             // announces anything. An admin who assigned the course to themselves
             // is a learner then, and is announced to like anyone else.
             if ($announce) {
-                $this->announcements->upsert($course, [...$plan['new'], ...$plan['reactivate']]);
+                $this->announcements->upsert($course, [...$plan['new'], ...$plan['reactivate'], ...$plan['from_self']]);
             }
 
             return ['assignment_id' => $assignment->id] + $plan['counts'];
@@ -120,6 +125,12 @@ class CourseAssignmentService
             }
 
             if (isset($data['due_date'])) {
+                // A due date comes with an assignment: assign the course to them.
+                if ($enrollment->isSelfStarted()) {
+                    throw ValidationException::withMessages([
+                        'due_date' => 'This person started the course themselves. Assign it to them to give a due date.',
+                    ]);
+                }
                 $enrollment->due_date = $data['due_date'];
                 $enrollment->reminded_soon_at = null;
                 $enrollment->reminded_overdue_at = null;
@@ -199,7 +210,9 @@ class CourseAssignmentService
      * Who is new, who comes back, who already has it.
      *
      * @param  array<int, ?string>  $people
-     * @return array{new: array<int, int>, reactivate: array<int, int>, counts: array{reaches: int, new: int, already: int, reactivate: int}}
+     * `new` counts the self-started too: for this assignment they are new.
+     *
+     * @return array{new: array<int, int>, reactivate: array<int, int>, from_self: array<int, int>, counts: array{reaches: int, new: int, already: int, reactivate: int}}
      */
     private function plan(Course $course, array $people): array
     {
@@ -208,21 +221,23 @@ class CourseAssignmentService
             CourseEnrollment::query()
                 ->where('course_id', $course->id)
                 ->whereIn('user_id', $chunk)
-                ->get(['user_id', 'status'])
+                ->get(['user_id', 'status', 'source'])
                 ->each(function (CourseEnrollment $e) use (&$existing) {
-                    $existing[(int) $e->user_id] = $e->status;
+                    $existing[(int) $e->user_id] = $e;
                 });
         }
 
-        $new = $reactivate = [];
+        $new = $reactivate = $fromSelf = [];
         $already = 0;
         foreach (array_keys($people) as $userId) {
-            $status = $existing[$userId] ?? null;
+            $e = $existing[$userId] ?? null;
 
-            if ($status === null) {
+            if ($e === null) {
                 $new[] = $userId;
-            } elseif ($status === CourseEnrollmentStatus::Cancelled) {
+            } elseif ($e->status === CourseEnrollmentStatus::Cancelled) {
                 $reactivate[] = $userId;
+            } elseif ($e->isSelfStarted()) {
+                $fromSelf[] = $userId;
             } else {
                 $already++;
             }
@@ -231,9 +246,10 @@ class CourseAssignmentService
         return [
             'new' => $new,
             'reactivate' => $reactivate,
+            'from_self' => $fromSelf,
             'counts' => [
                 'reaches' => count($people),
-                'new' => count($new),
+                'new' => count($new) + count($fromSelf),
                 'already' => $already,
                 'reactivate' => count($reactivate),
             ],
@@ -286,6 +302,7 @@ class CourseAssignmentService
             foreach ($rows as $enrollment) {
                 $enrollment->fill([
                     'assignment_id' => $assignment->id,
+                    'source' => CourseEnrollmentSource::Assigned,
                     'store_code' => $people[$enrollment->user_id],
                     'due_date' => $dueDate,
                     'status' => $enrollment->started_at ? CourseEnrollmentStatus::InProgress : CourseEnrollmentStatus::NotStarted,
@@ -304,6 +321,41 @@ class CourseAssignmentService
                     $enrollment->completed_at = null;
                     $enrollment->save();
                 }
+            }
+        }
+    }
+
+    /**
+     * Started from the library, now assigned: same enrollment, same progress
+     * and status (a completed one stays completed), now with this assignment's
+     * due date and the store this assignment found them at.
+     *
+     * @param  array<int, int>  $userIds
+     * @param  array<int, ?string>  $people
+     */
+    private function takeOverSelfStarted(CourseAssignment $assignment, array $userIds, array $people, string $dueDate): void
+    {
+        // One UPDATE per store, not per person.
+        $byStore = [];
+        foreach ($userIds as $userId) {
+            $byStore[$people[$userId] ?? ''][] = $userId;
+        }
+
+        foreach ($byStore as $store => $ids) {
+            foreach (array_chunk($ids, self::BATCH) as $chunk) {
+                CourseEnrollment::query()
+                    ->where('course_id', $assignment->course_id)
+                    ->whereIn('user_id', $chunk)
+                    ->where('source', CourseEnrollmentSource::Self_->value)
+                    ->update([
+                        'assignment_id' => $assignment->id,
+                        'source' => CourseEnrollmentSource::Assigned->value,
+                        'store_code' => $store === '' ? null : $store,
+                        'due_date' => $dueDate,
+                        'reminded_soon_at' => null,
+                        'reminded_overdue_at' => null,
+                        'updated_at' => now(),
+                    ]);
             }
         }
     }
