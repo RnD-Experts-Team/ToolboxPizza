@@ -67,8 +67,10 @@ class CourseReminderService
      */
     public function candidates(string $kind, CarbonImmutable $today): Builder
     {
+        // Self-started enrollments have no due date: nothing to remind about.
         $query = CourseEnrollment::query()
             ->open()
+            ->whereNotNull('due_date')
             ->whereHas('course', fn (Builder $q) => $q->where('status', CourseStatus::Published->value));
 
         if ($kind === self::DUE_SOON) {

@@ -32,6 +32,8 @@ class CourseUpdateRequest extends FormRequest
             'course_type_id' => CourseStoreRequest::courseTypeRules(),
             // Ignored when a new `cover` is sent in the same request.
             'remove_cover' => ['sometimes', 'boolean'],
+            'is_public' => ['sometimes', 'boolean'],
+            'public_in_order' => ['sometimes', 'boolean'],
             'status' => ['sometimes', Rule::enum(CourseStatus::class)],
             // Exact-set checks (missing / unknown / repeated ids) happen in
             // CourseService so they come back as LESSON_ORDER_MISMATCH.

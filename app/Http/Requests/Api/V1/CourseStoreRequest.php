@@ -24,6 +24,10 @@ class CourseStoreRequest extends FormRequest
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'cover' => self::coverRules(),
             'course_type_id' => self::courseTypeRules(),
+            // In the course library (anyone can start it), and whether its
+            // lessons unlock in order for those people.
+            'is_public' => ['sometimes', 'boolean'],
+            'public_in_order' => ['sometimes', 'boolean'],
         ];
     }
 
