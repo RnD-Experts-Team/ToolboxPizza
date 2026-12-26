@@ -17,9 +17,11 @@ use Illuminate\Support\Facades\DB;
  *  1. NO SEEKING FORWARD. A watched segment may start at most
  *     `seek_tolerance_seconds` past the furthest point already reached;
  *     anything that starts later is a jump and is ignored.
- *  2. 1x SPEED ONLY. The watched seconds accepted in one report can never
- *     exceed the real time since the previous report (+ tolerance). Faster
- *     playback, or a forged report, is cut down to real time.
+ *  2. 1x SPEED ONLY. The NEW seconds accepted in one report (past the furthest
+ *     point already saved) can never exceed the real time since the previous
+ *     report (+ tolerance). Faster playback, or a forged report, is cut down to
+ *     real time. Seconds already saved cost nothing: a player whose last answer
+ *     was lost sends them again.
  *  3. COMPLETION at `completion_threshold` (90%) of the video, set once and
  *     never cleared.
  *
@@ -141,7 +143,8 @@ class LessonProgressService
             : max(0, now()->getTimestamp() - $progress->last_progress_at->getTimestamp())
                 + (int) config('toolbox.courses.wallclock_tolerance_seconds');
 
-        $reach = $progress->max_position + $seekTolerance;
+        $saved = (int) $progress->max_position;
+        $reach = $saved + $seekTolerance;
 
         $clean = ReportedSegments::clamp($segments, 0, $duration);
         usort($clean, fn (array $a, array $b) => $a[0] <=> $b[0]);
@@ -156,13 +159,19 @@ class LessonProgressService
                 continue;
             }
 
-            $length = min($end - $start, $budget);
-            $budget -= $length;
-            $ignored += ($end - $start) - $length;   // faster than real time
+            // Only seconds past the saved point spend real time. When an answer is
+            // lost the player sends the saved seconds again with the new ones;
+            // charging for them twice would refuse the new ones, on every report.
+            $new = max(0, $end - max($start, $saved));
+            $credited = min($new, $budget);
+            $budget -= $credited;
+            $ignored += $new - $credited;   // faster than real time
+            $end -= $new - $credited;
 
-            if ($length > 0) {
-                $accepted[] = [$start, $start + $length];
-                $reach = max($reach, $start + $length + $seekTolerance);
+            if ($end > $start) {
+                $accepted[] = [$start, $end];
+                $saved = max($saved, $end);
+                $reach = max($reach, $end + $seekTolerance);
             }
         }
 
