@@ -149,6 +149,52 @@ class LessonProgressTest extends TestCase
         $this->assertSame(0, $this->row()->skip_attempts);
     }
 
+    public function test_resending_saved_seconds_after_lost_answers_never_freezes_the_progress(): void
+    {
+        $this->report([], 0);
+
+        // Every report is saved but its answer never reaches the player, so each
+        // one carries everything since the start again, plus the new 20 s.
+        foreach ([20, 40, 60, 80] as $to) {
+            $this->travel(20)->seconds();
+            $this->report([[0, $to]], $to)
+                ->assertJsonPath('data.ignored_seconds', 0)
+                ->assertJsonPath('data.max_position', $to);
+        }
+
+        $this->assertSame([0, 0], [$this->row()->skip_attempts, $this->row()->ignored_seconds]);
+    }
+
+    public function test_resent_seconds_do_not_let_new_ones_go_faster_than_real_time(): void
+    {
+        $this->report([], 0);
+        $this->watch(0, 30);
+
+        // 30 saved seconds again plus 50 new ones, in 10 s: only 10 + 5 new ones count.
+        $this->travel(10)->seconds();
+        $this->report([[0, 80]], 80)
+            ->assertJsonPath('data.max_position', 45)
+            ->assertJsonPath('data.ignored_seconds', 35);
+    }
+
+    public function test_overlapping_segments_in_one_report_share_the_same_real_time(): void
+    {
+        $this->report([], 0);
+        $this->travel(10)->seconds();
+
+        $this->report([[0, 10], [1, 40], [2, 80]], 80)->assertJsonPath('data.max_position', 15);
+    }
+
+    public function test_time_spent_rewatching_cannot_be_saved_up_to_go_faster_later(): void
+    {
+        $this->report([], 0);
+        $this->watch(0, 40);
+        $this->watch(0, 30);                                           // 30 s of real time, spent on an old part
+
+        $this->travel(5)->seconds();
+        $this->report([[40, 80]], 80)->assertJsonPath('data.max_position', 50);   // 5 + 5, not 35 + 5
+    }
+
     public function test_a_small_gap_within_the_tolerance_is_not_a_jump(): void
     {
         $this->report([], 0);
