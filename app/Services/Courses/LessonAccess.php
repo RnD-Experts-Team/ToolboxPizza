@@ -20,6 +20,9 @@ use Illuminate\Support\Collection;
  *  - Lessons unlock in order: one opens when every REQUIRED lesson before it
  *    is done. An optional lesson never locks the ones after it.
  *  - Once the whole course is completed, everything is open (free mode).
+ *  - Someone who started a public course themselves, when that course is set
+ *    to any order (public_in_order false): every lesson is open from the
+ *    start. Seeking inside a video is still limited until they complete it.
  */
 class LessonAccess
 {
@@ -79,6 +82,13 @@ class LessonAccess
         return $enrollment->status === CourseEnrollmentStatus::Completed;
     }
 
+    /** Self-started, in a course its builder set to any order. */
+    public function isAnyOrder(CourseEnrollment $enrollment): bool
+    {
+        return $enrollment->isSelfStarted()
+            && $enrollment->loadMissing('course')->course?->public_in_order === false;
+    }
+
     /**
      * Every live lesson's state, in order: lesson id => [state, blocking lesson id].
      *
@@ -89,7 +99,7 @@ class LessonAccess
     public function states(CourseEnrollment $enrollment, Collection $lessons, array $doneIds): array
     {
         $done = array_flip($doneIds);
-        $free = $this->isFreeMode($enrollment);
+        $free = $this->isFreeMode($enrollment) || $this->isAnyOrder($enrollment);
         $blocking = null;   // the first required lesson not done yet, so far
 
         $states = [];

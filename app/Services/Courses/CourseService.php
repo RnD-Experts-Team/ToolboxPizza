@@ -49,7 +49,7 @@ class CourseService
     // ── Course ─────────────────────────────────────────────────────────────
 
     /**
-     * @param  array{title: string, description?: ?string, course_type_id?: ?int}  $data
+     * @param  array{title: string, description?: ?string, course_type_id?: ?int, is_public?: bool, public_in_order?: bool}  $data
      */
     public function create(User $by, array $data, ?UploadedFile $cover = null): Course
     {
@@ -63,6 +63,8 @@ class CourseService
                 'course_type_id' => $typeId,
                 'cover_path' => $coverPath,
                 'status' => CourseStatus::Draft,
+                'is_public' => (bool) ($data['is_public'] ?? false),
+                'public_in_order' => (bool) ($data['public_in_order'] ?? true),
                 'created_by' => $by->id,
             ]);
         } catch (Throwable $e) {
@@ -82,7 +84,7 @@ class CourseService
     public function update(Course $course, array $data, ?UploadedFile $cover = null): Course
     {
         $target = isset($data['status']) ? CourseStatus::from($data['status']) : null;
-        $edits = array_intersect_key($data, array_flip(['title', 'description', 'course_type_id', 'lesson_order', 'remove_cover'])) !== [] || $cover !== null;
+        $edits = array_intersect_key($data, array_flip(['title', 'description', 'course_type_id', 'lesson_order', 'remove_cover', 'is_public', 'public_in_order'])) !== [] || $cover !== null;
 
         $newCover = $cover ? $this->storeCover($cover) : null;
         $oldCover = null;
@@ -105,6 +107,12 @@ class CourseService
                 }
                 if (array_key_exists('course_type_id', $data)) {
                     $course->course_type_id = $this->pickType($data['course_type_id'], $course->course_type_id);
+                }
+                if (array_key_exists('is_public', $data)) {
+                    $course->is_public = (bool) $data['is_public'];
+                }
+                if (array_key_exists('public_in_order', $data)) {
+                    $course->public_in_order = (bool) $data['public_in_order'];
                 }
                 if ($newCover !== null) {
                     $oldCover = $course->cover_path;
@@ -135,7 +143,7 @@ class CourseService
                 $course->save();
 
                 // What the assigned people's announcement says (in the same transaction, via the outbox).
-                if ($course->wasChanged(['title', 'description', 'course_type_id', 'status'])) {
+                if ($course->wasChanged(['title', 'description', 'course_type_id', 'status', 'is_public'])) {
                     $this->announcements->refresh($course);
                 }
 

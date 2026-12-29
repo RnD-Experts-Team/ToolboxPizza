@@ -54,6 +54,7 @@ class CourseReportExporter
             }
             $writer->addRow($this->row([
                 'Exported '.now('UTC')->format('Y-m-d H:i').' UTC'
+                .' · '.(($filters['source'] ?? 'assigned') === 'self' ? 'Self-started' : 'Assigned')
                 .($filters['store'] ?? null ? ' · store '.$filters['store'] : '')
                 .($filters['status'] ?? null ? ' · '.$filters['status'] : ''),
             ]));
@@ -70,9 +71,9 @@ class CourseReportExporter
         return $path;
     }
 
-    public function fileName(Course $course): string
+    public function fileName(Course $course, ?string $source = null): string
     {
-        return sprintf('course-%d-report-%s.xlsx', $course->id, now('UTC')->format('Y-m-d'));
+        return sprintf('course-%d-report-%s%s.xlsx', $course->id, $source === 'self' ? 'self-started-' : '', now('UTC')->format('Y-m-d'));
     }
 
     /**
@@ -93,7 +94,11 @@ class CourseReportExporter
      */
     private function cells(CourseEnrollment $e): array
     {
-        $onTime = $e->completed_at ? ($e->completed_at->toDateString() <= $e->due_date->toDateString() ? 'Yes' : 'No') : '';
+        $onTime = match ($e->completedOnTime()) {
+            true => 'Yes',
+            false => 'No',
+            null => '',
+        };
 
         return [
             (string) $e->user_name,

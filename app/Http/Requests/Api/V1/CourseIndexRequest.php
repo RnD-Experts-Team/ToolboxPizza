@@ -29,6 +29,8 @@ class CourseIndexRequest extends FormRequest
             // and lists only courses assigned to someone there.
             'store' => ['sometimes', 'nullable', 'string', 'max:20'],
             'course_type_id' => ['sometimes', 'nullable', 'integer'],
+            // true = only courses in the library, false = only the others.
+            'public' => ['sometimes', 'nullable', 'boolean'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];
     }

@@ -46,8 +46,7 @@ trait BuildsWorkbookWorld
     }
 
     /**
-     * The store CODE, never the id - that distinction is the point of the
-     * table, and there is already a test elsewhere pinning it.
+     * Named by store CODE; saved as that store's id. `all` is an unscoped grant.
      */
     protected function grantStore(
         User $user,
@@ -58,7 +57,7 @@ trait BuildsWorkbookWorld
         return UserStoreRole::query()->create([
             'id' => random_int(100000, 9999999),
             'user_id' => $user->id,
-            'store_id' => $storeCode ?? $this->store->store_number,
+            'store_id' => GrantStore::id($storeCode ?? $this->store->store_number),
             'role_name' => $roleName,
             'active' => $active,
         ]);

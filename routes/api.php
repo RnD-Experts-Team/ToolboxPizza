@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\CourseAssignmentController;
 use App\Http\Controllers\Api\V1\CourseController;
 use App\Http\Controllers\Api\V1\CourseEnrollmentController;
 use App\Http\Controllers\Api\V1\CourseLearningController;
+use App\Http\Controllers\Api\V1\CourseLibraryController;
 use App\Http\Controllers\Api\V1\CourseLessonController;
 use App\Http\Controllers\Api\V1\CourseMediaController;
 use App\Http\Controllers\Api\V1\CourseReportController;
@@ -399,6 +400,11 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     Route::get('course-learning', [CourseLearningController::class, 'index'])->name('api.v1.course-learning.index');
     Route::get('course-learning/{courseId}', [CourseLearningController::class, 'show'])
         ->whereNumber('courseId')->name('api.v1.course-learning.show');
+    // The course library: public courses anyone signed in can start. Starting
+    // creates their enrollment (no due date); then course-learning/{id} opens it.
+    Route::get('course-library', [CourseLibraryController::class, 'index'])->name('api.v1.course-library.index');
+    Route::post('course-library/{courseId}/start', [CourseLibraryController::class, 'start'])
+        ->whereNumber('courseId')->name('api.v1.course-library.start');
     Route::post('lessons/{lessonId}/progress', [LessonProgressController::class, 'store'])
         ->whereNumber('lessonId')
         ->withoutMiddleware('throttle:api')->middleware(\Illuminate\Routing\Middleware\ThrottleRequests::class.':api-progress')

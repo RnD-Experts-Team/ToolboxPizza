@@ -9,8 +9,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * One store-scoped role grant, replicated from pizzasys.
  *
- * `store_id` is the store CODE ("03795-00001") or the literal 'all' - never
- * stores.id. See the migration for why that distinction is load-bearing.
+ * `store_id` is stores.id (a foreign key), or NULL for an unscoped grant -
+ * every store. It was the store CODE until 2026-12-22 (see that migration);
+ * the API still speaks codes, so callers translate through stores.
  */
 class UserStoreRole extends Model
 {
@@ -37,6 +38,7 @@ class UserStoreRole extends Model
     protected function casts(): array
     {
         return [
+            'store_id' => 'integer',
             'active' => 'boolean',
             'meta' => 'array',
         ];
@@ -48,22 +50,23 @@ class UserStoreRole extends Model
         return $this->belongsTo(User::class);
     }
 
+    /** @return BelongsTo<Store, $this> */
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class)->withTrashed();
+    }
+
     /**
-     * Grants that cover a given store code.
-     *
-     * 'all' is what our handler writes for an unscoped grant; NULL is the
-     * estate's older shape for the same thing. Both are accepted, because rows
-     * replicated before that convention settled are still live.
+     * Grants that cover a given store (stores.id): the ones at that store,
+     * and the unscoped ones (NULL), which cover every store.
      *
      * @param  Builder<UserStoreRole>  $query
      * @return Builder<UserStoreRole>
      */
-    public function scopeCoveringStore(Builder $query, string $storeCode): Builder
+    public function scopeCoveringStore(Builder $query, int $storeId): Builder
     {
-        return $query->where(function (Builder $q) use ($storeCode) {
-            $q->where('store_id', $storeCode)
-                ->orWhere('store_id', 'all')
-                ->orWhereNull('store_id');
+        return $query->where(function (Builder $q) use ($storeId) {
+            $q->where('store_id', $storeId)->orWhereNull('store_id');
         });
     }
 }
