@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\CourseEnrollmentSource;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\CourseReportRequest;
 use App\Models\Course;
@@ -29,11 +30,15 @@ class CourseReportController extends Controller
     {
         $course = Course::query()->findOrFail($courseId);
         $filters = $request->validated();
+        $source = CourseEnrollmentSource::from($filters['source'] ?? CourseEnrollmentSource::Assigned->value);
         $people = $this->reports->people($course, $filters);
 
         return response()->json(['data' => [
             'course' => ['id' => $course->id, 'title' => $course->title, 'status' => $course->status->value, 'course_type' => $course->courseType?->present()],
-            'summary' => $this->reports->summary($course, ($filters['store'] ?? null) ?: null),
+            'source' => $source->value,
+            'summary' => $this->reports->summary($course, ($filters['store'] ?? null) ?: null, $source),
+            // People per source, for the Assigned / Self-started tabs.
+            'source_counts' => $this->reports->sourceCounts($course, ($filters['store'] ?? null) ?: null),
             'people' => [
                 'data' => $people->items(),
                 'current_page' => $people->currentPage(),
@@ -54,7 +59,7 @@ class CourseReportController extends Controller
         $course = Course::query()->findOrFail($courseId);
         $path = $this->exporter->export($course, $request->validated());
 
-        return response()->download($path, $this->exporter->fileName($course), [
+        return response()->download($path, $this->exporter->fileName($course, $request->validated('source')), [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ])->deleteFileAfterSend();
     }

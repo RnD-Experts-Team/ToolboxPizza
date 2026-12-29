@@ -4,6 +4,7 @@ namespace App\Services\Courses;
 
 use App\Enums\CourseEnrollmentStatus;
 use App\Enums\CourseStatus;
+use App\Models\Course;
 use App\Models\CourseEnrollment;
 use App\Models\CourseLesson;
 use App\Models\LessonProgress;
@@ -31,7 +32,11 @@ class CourseLearningQueryService
     ) {}
 
     /**
-     * @return array{to_do: array<int, array<string, mixed>>, completed: array<int, array<string, mixed>>}
+     * to_do: assigned and not finished (they have a due date).
+     * self_started: public courses they started themselves, not finished.
+     * completed: both kinds, finished (`enrollment.source` tells which).
+     *
+     * @return array{to_do: array<int, array<string, mixed>>, self_started: array<int, array<string, mixed>>, completed: array<int, array<string, mixed>>}
      */
     public function index(User $user): array
     {
@@ -43,11 +48,17 @@ class CourseLearningQueryService
             ->get();
 
         [$done, $open] = $enrollments->partition(fn (CourseEnrollment $e) => $e->status === CourseEnrollmentStatus::Completed);
+        [$self, $assigned] = $open->partition(fn (CourseEnrollment $e) => $e->isSelfStarted());
 
         return [
             // Overdue first, then the nearest due date.
-            'to_do' => $open
-                ->sortBy(fn (CourseEnrollment $e) => [$e->isOverdue() ? 0 : 1, $e->due_date->toDateString(), $e->id])
+            'to_do' => $assigned
+                ->sortBy(fn (CourseEnrollment $e) => [$e->isOverdue() ? 0 : 1, $e->due_date?->toDateString() ?? '', $e->id])
+                ->map(fn (CourseEnrollment $e) => $this->presentItem($e))
+                ->values()->all(),
+            // Most recently worked on first.
+            'self_started' => $self
+                ->sortByDesc(fn (CourseEnrollment $e) => [$e->last_activity_at?->getTimestamp() ?? 0, $e->id])
                 ->map(fn (CourseEnrollment $e) => $this->presentItem($e))
                 ->values()->all(),
             'completed' => $done
@@ -82,6 +93,8 @@ class CourseLearningQueryService
 
         return $this->presentItem($enrollment) + [
             'free_mode' => $free,
+            // Every lesson open from the start (self-started, course set to any order).
+            'any_order' => $this->access->isAnyOrder($enrollment),
             'lessons' => $lessons->map(fn (CourseLesson $l) => $this->presentLesson(
                 $l,
                 $states[$l->id],
@@ -97,31 +110,50 @@ class CourseLearningQueryService
      */
     private function presentItem(CourseEnrollment $enrollment): array
     {
-        $course = $enrollment->course;
-
         return [
-            'course' => [
-                'id' => $course->id,
-                'title' => $course->title,
-                'description' => $course->description,
-                'course_type' => $course->courseType?->present(),
-                'cover_url' => $course->cover_path
-                    ? Storage::disk((string) config('toolbox.courses.cover_disk'))->url($course->cover_path)
-                    : null,
-                'lessons_count' => $course->lessons_count,
-            ],
-            'enrollment' => [
-                'id' => $enrollment->id,
-                'status' => $enrollment->status->value,
-                'due_date' => $enrollment->due_date->toDateString(),
-                'is_overdue' => $enrollment->isOverdue(),
-                'progress_percent' => $enrollment->progress_percent,
-                'required_done' => $enrollment->required_done,
-                'required_total' => $enrollment->required_total,
-                'quiz_score' => $enrollment->quiz_score,
-                'started_at' => $enrollment->started_at?->toIso8601String(),
-                'completed_at' => $enrollment->completed_at?->toIso8601String(),
-            ],
+            'course' => $this->presentCourse($enrollment->course),
+            'enrollment' => $this->presentEnrollment($enrollment),
+        ];
+    }
+
+    /**
+     * The learner's view of a course (my courses, the library).
+     *
+     * @return array<string, mixed>
+     */
+    public function presentCourse(Course $course): array
+    {
+        return [
+            'id' => $course->id,
+            'title' => $course->title,
+            'description' => $course->description,
+            'course_type' => $course->courseType?->present(),
+            'cover_url' => $course->cover_path
+                ? Storage::disk((string) config('toolbox.courses.cover_disk'))->url($course->cover_path)
+                : null,
+            'lessons_count' => $course->lessons_count,
+            'is_public' => $course->is_public,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function presentEnrollment(CourseEnrollment $enrollment): array
+    {
+        return [
+            'id' => $enrollment->id,
+            // assigned (has a due date) | self (started from the library, no due date)
+            'source' => $enrollment->source->value,
+            'status' => $enrollment->status->value,
+            'due_date' => $enrollment->due_date?->toDateString(),
+            'is_overdue' => $enrollment->isOverdue(),
+            'progress_percent' => $enrollment->progress_percent,
+            'required_done' => $enrollment->required_done,
+            'required_total' => $enrollment->required_total,
+            'quiz_score' => $enrollment->quiz_score,
+            'started_at' => $enrollment->started_at?->toIso8601String(),
+            'completed_at' => $enrollment->completed_at?->toIso8601String(),
         ];
     }
 

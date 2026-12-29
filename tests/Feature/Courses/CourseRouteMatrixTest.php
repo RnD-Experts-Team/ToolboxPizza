@@ -49,6 +49,8 @@ class CourseRouteMatrixTest extends TestCase
         'GET api/v1/course-people/{userId}' => 'view course reports',
         'GET api/v1/course-learning' => null,
         'GET api/v1/course-learning/{courseId}' => null,
+        'GET api/v1/course-library' => null,
+        'POST api/v1/course-library/{courseId}/start' => null,
         'POST api/v1/lessons/{lessonId}/progress' => null,
         'POST api/v1/lessons/{lessonId}/quiz-attempts' => null,
         'GET api/media/course-videos/{videoId}' => 'signed URL',
@@ -75,7 +77,7 @@ class CourseRouteMatrixTest extends TestCase
         return $routes;
     }
 
-    public function test_exactly_the_29_approved_endpoints_exist(): void
+    public function test_exactly_the_31_approved_endpoints_exist(): void
     {
         $actual = array_keys($this->courseRoutes());
         sort($actual);
@@ -83,7 +85,7 @@ class CourseRouteMatrixTest extends TestCase
         sort($expected);
 
         $this->assertSame($expected, $actual);
-        $this->assertCount(29, $actual);
+        $this->assertCount(31, $actual);
     }
 
     public function test_every_route_asks_pizzasys_except_the_signed_stream(): void

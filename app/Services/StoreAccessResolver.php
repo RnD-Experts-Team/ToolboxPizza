@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Store;
 use App\Models\UserStoreRole;
 
 /**
@@ -18,15 +17,18 @@ use App\Models\UserStoreRole;
  * for that; a stale local replica denying a live grant would lock out a
  * legitimately-granted user with no recovery path from inside this service. The
  * two checks answer different questions and neither replaces the other.
+ *
+ * Stores are named by stores.id here (user_store_roles.store_id is a foreign
+ * key to it); NULL is an unscoped grant - every store.
  */
 class StoreAccessResolver
 {
-    public function canAccessStore(int $userId, string $storeCode): bool
+    public function canAccessStore(int $userId, int $storeId): bool
     {
         return UserStoreRole::query()
             ->where('active', true)
             ->where('user_id', $userId)
-            ->coveringStore($storeCode)
+            ->coveringStore($storeId)
             ->exists();
     }
 
@@ -37,7 +39,7 @@ class StoreAccessResolver
      * @param  array<int, int>  $userIds
      * @return array<int, int>
      */
-    public function filterUsersWithStoreAccess(array $userIds, string $storeCode): array
+    public function filterUsersWithStoreAccess(array $userIds, int $storeId): array
     {
         if ($userIds === []) {
             return [];
@@ -46,7 +48,7 @@ class StoreAccessResolver
         return UserStoreRole::query()
             ->where('active', true)
             ->whereIn('user_id', $userIds)
-            ->coveringStore($storeCode)
+            ->coveringStore($storeId)
             ->distinct()
             ->pluck('user_id')
             ->map(fn ($id) => (int) $id)
@@ -61,9 +63,7 @@ class StoreAccessResolver
         return UserStoreRole::query()
             ->where('active', true)
             ->where('user_id', $userId)
-            ->where(function ($q) {
-                $q->where('store_id', 'all')->orWhereNull('store_id');
-            })
+            ->whereNull('store_id')
             ->exists();
     }
 
@@ -73,10 +73,6 @@ class StoreAccessResolver
      * NULL means "every store", and the caller must DROP the clause rather than
      * building a whereIn over the whole estate.
      *
-     * Note the join is by CODE: user_store_roles.store_id holds
-     * "03795-00001", never stores.id. Matching them by id would silently return
-     * nothing, or - worse - the wrong store.
-     *
      * @return array<int, int>|null
      */
     public function accessibleStoreIdsFor(int $userId): ?array
@@ -85,35 +81,25 @@ class StoreAccessResolver
             return null;
         }
 
-        $codes = UserStoreRole::query()
+        return UserStoreRole::query()
             ->where('active', true)
             ->where('user_id', $userId)
             ->whereNotNull('store_id')
-            ->where('store_id', '!=', 'all')
             ->distinct()
             ->pluck('store_id')
-            ->all();
-
-        if ($codes === []) {
-            return [];
-        }
-
-        return Store::query()
-            ->whereIn('store_number', $codes)
-            ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
     }
 
     /**
-     * Every active grant this user holds, as store code => role names.
+     * Every active grant this user holds, as stores.id => role names.
      *
      * ONE query, for callers that have to answer holdsAnyRoleAtStore() many
      * times in a request - resolving a folder chain, say. The 'all' key is an
      * unscoped grant and covers every store, so a caller must union it in
-     * rather than looking up the code alone.
+     * rather than looking up the store alone.
      *
-     * @return array<string, array<int, string>>
+     * @return array<int|string, array<int, string>>
      */
     public function roleNamesByStoreFor(int $userId): array
     {
@@ -125,9 +111,7 @@ class StoreAccessResolver
             ->get(['store_id', 'role_name']);
 
         foreach ($rows as $row) {
-            // NULL is the estate's older spelling of an unscoped grant; it is
-            // folded into 'all' so callers have one key to check.
-            $key = $row->store_id === null ? 'all' : (string) $row->store_id;
+            $key = $row->store_id === null ? 'all' : (int) $row->store_id;
             $map[$key][] = (string) $row->role_name;
         }
 

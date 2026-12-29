@@ -87,6 +87,7 @@ class CourseAnnouncementTest extends TestCase
             'action_label' => 'Open course',
             'action_url' => "/dashboard/courses/{$this->course->id}",
             'is_active' => true,
+            'audience' => 'users',
             'notify' => true,
         ], array_diff_key($data, ['users' => 1, 'version' => 1]));
         $this->assertIsInt($data['version']);
